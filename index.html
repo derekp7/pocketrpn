@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <!-- Pinch is disabled browser-wide (the app owns its own layout). Our own
+         pinch handler on the LCD adjusts font/line-count instead. touch-action:
+         none on .screen-container and .keypad reinforces this per-surface so a
+         stray two-finger gesture never reaches the browser zoom. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#2b2b2b">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+
+    <!-- Installable web app: this file + manifest.webmanifest + sw.js + icons/.
+         Must be served over https (or http://localhost) - a manifest and service
+         worker are ignored on file:// . All display modes feed isImmersive(). -->
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="mobile-web-app-capable" content="yes">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+    <title>PocketRPN - RPN Scientific Calculator</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- Window Controls Overlay title bar - desktop PWA only (html.wco).
+     display_override starts with "window-controls-overlay": where the browser
+     supports it, the installed window has NO frame of its own - the page owns
+     every pixel and Chrome's native minimise/maximise/close buttons float over
+     the top-right corner. This strip is the window's furniture: a drag region
+     (grab it to move the window, double-click to maximise) carrying the word-
+     mark, sized and positioned from the titlebar-area env() variables so it
+     never reaches under the caption buttons. Hidden whenever the overlay is
+     not ACTIVE - expanded header, browser tab, phone - so there is never a
+     second title bar: wcoActive() (media query OR windowControlsOverlay.visible,
+     re-checked on geometrychange) drives the .wco class in syncFsButton(). -->
+<div id="wco-titlebar" aria-hidden="true"><span class="wco-label">PocketRPN</span></div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<div id="installChip">
+    <span>Install this calculator?</span>
+    <button class="install-yes" onclick="installApp()">Install</button>
+    <button class="install-no" aria-label="Dismiss" onclick="dismissInstallChip()">&times;</button>
+</div>
+
+<div class="calculator">
+    <div class="screen-container">
+        <!-- Annunciator strip: hardware-style lamps in the top of the LCD.
+             Indicators only - no tap-to-toggle: half of every lamp pair is
+             invisible when unlit, so half the taps would hit nothing, and
+             --ann-h makes the target far too small for a thumb.
+             ERR flashes on any refusal. Heights come from --ann-h, subtracted from the stack
+             window so the panel never grows - the strip takes its pixels FROM
+             the stack rows, exactly like a real display's bezel printing. -->
+        <div class="annunciators" aria-hidden="true">
+            <span class="lamp" id="ann-deg">DEG</span>
+            <span class="lamp" id="ann-rad">RAD</span>
+            <span class="lamp" id="ann-sci">SCI</span>
+            <span class="lamp" id="ann-eng">ENG</span>
+            <!-- Fraction view: ONE lamp whose text names the mode (DEC/FRA/
+                 MIX), not a trio with one lit. The pair convention exists for
+                 lamps that cannot speak; this one can, and three more slots
+                 would push the strip past a narrow phone's width. Always lit,
+                 so 'nothing' is still never the mode's display state. Placed
+                 after ENG - far from DEG, which DEC must not echo. -->
+            <span class="lamp mode on" id="ann-view">DEC</span>
+            <span class="lamp err" id="ann-err">ERR</span>
+            <span class="lamp cpy" id="ann-cpy">CPY</span>
+            <span class="lamp full" id="ann-full">FULL</span>
+        </div>
+        <!-- Stack History -->
+        <div id="stack" class="stack-display"></div>
+        <!-- Welcome card: the first-run slip, engraved on the glass rather
+             than floated over it. A sibling of #stack (never inside it - the
+             stack's innerHTML belongs to updateDisplay) positioned exactly
+             over the stack window, and inert: pointer-events:none, because
+             all input on this machine arrives through keys. Any key clears
+             it while doing its own job; it fades on a timer otherwise. See
+             #welcome-card in the stylesheet and showWelcomeCard() in the
+             script for the armed/showing state rules. -->
+        <div id="welcome-card" role="status" hidden>
+            <div class="wc-title">PocketRPN</div>
+            <div class="wc-body">Press Menu for help.</div>
+        </div>
+        <!-- Current Input. The outer div is the fixed-height LCD strip; inside,
+             #entry-view is a horizontal window (JS scrolls it so
+             the cursor is never off-screen, and it can be dragged), #entry-text
+             is the whole number, and the two .ovf chips are drawn over an edge
+             only when text actually continues that way. -->
+        <div id="input-line" class="input-line">
+            <!-- Copy rail (see .copy-rail): this box is the entry line's half of
+                 the left-hand column, directly under the stack's level labels,
+                 and does the same job - copy the FULL stored value. It wears
+                 the label '>>' for the same reason the rows wear X:/Y:/Z:/0: -
+                 The glyph is deliberately not a letter: 'e:' would sit one row
+                 under the SCI exponents it prints ('...e+19') and 'E:' collides
+                 with ENG's 'E+23' - two angle brackets read as 'input goes
+                 here' in every notation and belong to none. It IS that row's
+                 label; copying in full is its extra, unlabeled
+                 duty, identical to tapping a level number in the stack. A
+                 button so it is reachable by keyboard and screen reader; its own
+                 pointer handler owns its press, so it never enters the pan/tap
+                 state machine at all. Press it (or Ctrl-C) to copy; holding does
+                 the same thing once, not twice - click is the action. -->
+            <button type="button" id="entry-copy" class="copy-rail"
+                    aria-label="Copy the whole number in the edit line">&gt;&gt;</button>
+            <div id="entry-view" class="entry-view"><span id="entry-text"></span></div>
+            <span id="ovf-left" class="ovf ovf-left">&#8230;</span>
+            <span id="ovf-right" class="ovf ovf-right">&#8230;</span>
+        </div>
+        <!-- Menu surface: hidden until menu mode; content rebuilt by JS. -->
+        <div id="menu" class="menu-display"></div>
+    </div>
+    <div class="keypad">
+      <!-- Two key groups: the scientific/stack block (rows 1-4) and the number
+           pad (rows 5-9). In every layout except the wide one they are
+           display:contents, i.e. invisible to layout, so the whole bed flows
+           into the single 5-column grid. Only the wide
+           (landscape) rules give them a box of their own, which is what lets the
+           two halves sit side by side without touching this markup. -->
+      <!-- Two key groups: the scientific/stack block (rows 1-4) and the number
+           pad (rows 5-9). In every layout except the wide one they are
+           display:contents, i.e. invisible to layout, so the whole bed flows
+           into the single 5-column grid. Only the wide
+           (landscape) rules give them a box of their own, which is what lets the
+           two halves sit side by side without touching this markup.
+
+           The keys themselves are NOT here. The bed is data in keypad.js
+           (RPN_KEYPAD), instantiated into these two containers by buildKeypad()
+           in app.js before anything reads a button. One description per key -
+           classes, handler, the four modifier faces, the hardware shortcut -
+           feeds the DOM, the modifier painter, the menu softkeys, the shortcut
+           maps and the hint marks alike, so none of them can drift from the
+           caps. See the header of keypad.js for the shape of an entry. -->
+      <div class="keys keys-fn" id="keys-fn"></div>
+      <div class="keys keys-num" id="keys-num"></div>
+    </div>
+</div>
+
+<!-- Stands in for the device while it is popped out (see popOut() in app.js):
+     the calculator node itself has moved to the pop-out window, so without this
+     the tab would just have a hole where it was. Shown by html.popped-out. -->
+<p id="popped-note" hidden>PocketRPN is open in its own window &mdash; close that
+window and it comes straight back here, display and all.</p>
+
+<!-- The landing page beside/under the framed desktop card - html.desktop
+     only, hidden everywhere else (see THE LANDING PAGE in styles.css).
+     Chrome is static HTML so it renders before any script and crawls as a
+     real page; the prose (#landing-copy) is injected from the Menu's own
+     @about chapter by buildLanding() in app.js - one copy, two renderings.
+     DOM order is calculator-then-page on purpose: the narrow reflow lifts
+     #hero above the card with flex order, keeping reading order
+     title -> demo -> prose for eyes and screen readers alike. -->
+<aside id="landing" aria-label="About PocketRPN">
+    <header id="hero">
+        <img src="icons/icon-192.png" alt="PocketRPN icon" width="54" height="54">
+        <div>
+            <h1>PocketRPN</h1>
+            <p class="hero-tag">A stack-based scientific calculator for touchscreens &mdash; and everything else.</p>
+        </div>
+    </header>
+    <!-- No-install alternative for Chromium desktops: an always-on-top app
+         window, portrait or landscape. Hidden unless documentPictureInPicture
+         exists (html.can-pip), and swapped for a Close button while a pop-out
+         is open (html.pip-open). -->
+    <span class="landing-cta landing-popout" id="popout-cta">
+        <button onclick="popOut('portrait')">Pop out portrait</button>
+        <button onclick="popOut('landscape')">Pop out landscape</button>
+        <button class="pip-close" onclick="closePopout()">Close pop-out</button>
+        <span>Its own window, no install required.</span>
+    </span>
+    <div id="landing-copy"></div>
+    <p class="landing-cta" id="install-cta">
+        <button onclick="installApp()">Install PocketRPN</button>
+        <span>Runs offline once installed.</span>
+    </p>
+</aside>
+
+<!-- decimal.js: the calculator's math engine (vendored, MIT; see README).
+     Plain script tag - no modules, no build step - so file://, offline
+     launches and the service-worker shell all keep working. -->
+
+<!-- docs.js: the Help / About / Welcome copy, as plain text in one string.
+     A classic script tag, not fetch(), so it also loads when this file is opened
+     straight from disk - see the header of that file for why, and tools/ for the
+     test that keeps it rendering. Must stay ahead of the app script below, which
+     reads RPN_DOCS as it starts up. -->
+<script src="docs.js"></script>
+
+<!-- decimal.min.js, engine.js, keypad.js, app.js - in that order: the engine
+     needs a Decimal constructor at load time (it derives pi, e and the constant
+     library from it); keypad.js is pure spec data that app.js instantiates into
+     #keys-fn / #keys-num as it starts; app.js reads the RPN.Engine and
+     RPN_KEYPAD namespaces the moment it runs. Plain script tags, not modules -
+     file:// cannot load anything else. -->
+<script src="decimal.min.js"></script>
+<script src="engine.js"></script>
+<script src="keypad.js"></script>
+<script src="app.js"></script>
+
+<!-- Self-heal for a stale service-worker cache. This page arrives fresh (the
+     worker serves navigations network-first), but an OLD worker - one that
+     predates this file's policy fix - answers its subresources from cache:
+     the page is new while app.js is old, has no buildKeypad(), and the bed
+     stays empty. One cache-busting reload asks for URLs no stale cache can
+     hold, which forces a network fetch of the real bundle; after it the new
+     worker is in charge for good. The ?fresh= guard keeps it to a single
+     try: if that load is also empty, something else is wrong and looping
+     would only hide it. Harmless everywhere else - with keys built (or on
+     file://, where no worker exists), the first line returns. -->
+<script>
+(function () {
+    var bed = document.getElementById('keys-fn');
+    if (bed && bed.firstChild) return;              // keys built - all is well
+    if (/[?&]fresh=/.test(location.search)) return; // already tried once
+    location.replace(location.pathname + '?fresh=' + Date.now() + location.hash);
+})();
+</script>
+
+</body>
+</html>

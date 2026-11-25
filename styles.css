@@ -1,0 +1,2193 @@
+/* PocketRPN stylesheet.
+   Loaded by a plain <link rel=stylesheet> - no build step, no imports - so the
+   app still runs from file:// . The runtime variables under :root (--lcd-*,
+   --ann-h, ...) are written every fit by lcdLayout() in app.js; CSS derives
+   none of them itself. */
+    :root {
+        --bg-color: #1a1a1a;
+        --screen-bg: #9ea792;
+        --btn-dark: #3a3a3a;
+        --btn-light: #505050;
+        --btn-orange: #d68c45;
+        /* Ink for the one destructive key (AC). Gold rather than orange because it
+           has to be READ, not merely noticed: see .btn-clear.btn-fn-a for the
+           measured contrast case. Kept as a token so the shade is tunable in one
+           place - but go lighter, not deeper, if you change it: at this hue depth and
+           legibility trade off hard against the Fn purple behind it. */
+        --warn-gold: #ffd700;
+        /* The clear key's WORD. Linen - the pale younger sister of --warn-gold:
+           C and AC are one family at two strengths, so C whispers AC's colour
+           instead of shouting it. Not a BLUE FACE: blue is this bed's mode
+           language (the Rad and Eng chips), and a find-me accent wearing the
+           mode colour reads as 'this key is in a mode' - worst under Fn, where
+           every genuinely shifted key goes purple while a fixed-blue one looks
+           like it reports a state. Ink, not paint:
+           #ffcf7a on the gray face measures 5.55:1 (white is 8.06), so it pops
+           out of the sea of gray without joining any colour argument. */
+        --clear-linen: #ffcf7a;
+        /* The one 'indicator lamp' green in the palette (the Deg half of the
+           Deg/Rad key). Any UI element that means 'a mode is ON' borrows it -
+           see the Fn/Inv corner LEDs below - so amber stays reserved for
+           operands/operators and lamps never multiply. */
+        --led-green: #4caf50;
+        --text-color: #1a1a1a;
+        --display-text: #2b2b2b;
+
+        /* THE GLASS IS COMPUTED, NOT STYLED. lcdLayout() takes the glass WIDTH and
+           writes every number below; CSS consumes them and derives nothing of its own.
+           They are all proportional to that width, which is what keeps line pitch,
+           digits-per-row and the interior composition identical on every device at a
+           given detent. Mixing fixed chrome (padding, lamp strip, entry box)
+           into that scaled quantity makes 'available for history' effectively
+           (W/ratio - Npx): type drifts with window size while the panel itself
+           looks correctly shaped.
+
+              --lcd-panel-h   whole green panel (= reference width / ratio;
+                              the reference is the glass width itself except on
+                              a one-column desktop window, where THE DESKTOP CAP
+                              in app.js stops the height tracking extra width)
+              --lcd-pad-t/-b  panel padding; absorbs the sub-row remainder
+              --lcd-lamp-h    annunciator strip
+              --stack-h       THE STACK WINDOW ITSELF (lines x row pitch, exactly)
+              --lcd-gap-h     rule + gap between stack and entry line
+              --lcd-entry-h   entry-line box
+              --lcd-row-h     one row's full height; --lcd-line-h its content box
+              --lcd-font      stack digits      --lcd-entry-font  entry digits
+              --lcd-label-*   the '99:' column: width and type together
+
+           Values here are pre-JS defaults only (the 393px phone at 5 lines). */
+        --lcd-panel-h: 220px;
+        --lcd-pad-t: 8px;
+        --lcd-pad-b: 8px;
+        --lcd-lamp-h: 18px;
+        --lcd-gap-h: 8px;
+        --lcd-entry-h: 47px;
+        --lcd-entry-font: 25px;
+        --lcd-label-w: 36px;
+        --lcd-label-font: 12px;
+        --lcd-u: 3.77px;          /* 1% of the glass width, for proportional CSS */
+        --lcd-font: 20px;
+        --lcd-line-h: 24px;
+        --lcd-row-pad: 2px;
+        --lcd-row-h: 26px;
+        --lcd-lines: 5;
+        /* Width of the copy-rail column, shared by BOTH windows' rails and by
+           the entry line's left overflow chip (which must start after it).
+           Declared at :root so any of them can read it; keeping it in one
+           place is what keeps the halves in one column. */
+        --copy-rail-w: 48px;
+        /* Horizontal inset of the orange 'this is the answer' highlight on level
+           0 (see .stack-0-val). Declared at :root so lcdFitChars() can read it:
+           the highlighted row holds FEWER characters than a plain one by exactly
+           this much, and the number has to be shortened for that box whether or
+           not anything is highlighted at the moment the budget is measured. */
+        --lcd-hi-inset-x: 6px;
+    }
+
+    * {
+        box-sizing: border-box;
+    }
+
+    body {
+        font-family: 'Courier New', Courier, monospace;
+        background-color: var(--bg-color);
+        display: flex;
+        justify-content: center;
+        align-items: stretch;
+        min-height: 100vh;
+        margin: 0;
+        padding: 0;
+        overflow-y: auto;
+    }
+
+    .calculator {
+        background-color: #1a1a1a;
+        padding: 20px;
+        border-radius: 15px;
+        box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        width: auto;
+        max-width: 450px;
+        min-width: 320px;
+        margin: auto;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+
+    /* THE GLASS KEEPS ITS SHAPE - see THE SHAPE OF THE GLASS in the script for why
+       this is aspect-ratio rather than a scripted height, and why 1.75 (7:4) is both
+       the shipped default and the fallback here. --lcd-ratio lets
+       Menu > Preferences > Screen retune it per orientation.
+
+       Two things this had to survive, both measured:
+
+         - It must NOT apply in the two-column landscape layout (html.wide), where
+           the panel is a GRID ITEM sharing its row with the function block and
+           aspect-ratio fights the grid track: 1.03:1 and 0.67:1 instead of 1.75.
+         - flex-shrink must be 0. The glass sits in a height-constrained column; a
+           shrinkable item with an auto basis falls back to its CONTENT height and
+           the ratio is discarded without a trace.
+
+       Selector note: .wide lives on <html>, so this reads 'html:not(.wide)' plus a
+       descendant - written as `html:not(.wide) .screen-container` alone it still
+       matches, because :not() tests the ancestor that carries the class. */
+    /* Applies EVERYWHERE, including as a grid item in the two-column landscape
+       layout. Making it apply there is what keeps one shape on every surface:
+       justify-self stretches the item across its track so the track cannot dictate
+       the panel's proportions instead of the ratio. Without it the grid row owns
+       the box: measured in the wide layout at 1.87:1 and 2.65:1 panels. */
+    .screen-container {
+        /* aspect-ratio is the PRE-JS shape; once lcdLayout() has run, --lcd-panel-h
+           states the same number in whole pixels and wins. That is deliberate: a
+           fractional aspect-ratio height (219.6px) would leave the children summing
+           against 220 and clip the top row by a hair - the exact class of bug the
+           exact-tiling rule below exists to make impossible. */
+        aspect-ratio: var(--lcd-ratio, 1.75) / 1;
+        height: var(--lcd-panel-h, auto);
+        /* Padding comes from JS so the interior sums to the panel exactly; the
+           remainder left by flooring row pitch is distributed into it (see lcdLayout),
+           which is why the ratio stays true without a visible gap anywhere. */
+        padding: var(--lcd-pad-t, 8px) var(--lcd-pad-x, 8px) var(--lcd-pad-b, 8px);
+        /* Positioning context for the welcome card overlay (#welcome-card). */
+        position: relative;
+        justify-self: stretch;
+        flex-shrink: 0;
+        /* min-height:0 IS load-bearing here. A flex item's automatic minimum
+           size is its CONTENT height, and this column's content (lamp strip +
+           history rows + entry line) measures ~221px - so without it the panel
+           cannot go below that however wide it is, and aspect-ratio resolves
+           against a height it is not allowed to have. That single behaviour
+           produces every anomaly of an unlocked glass: 1.54:1 at one width,
+           1.72:1 at another, ENTER pushed off a short desktop window because
+           the glass would not shrink. min-height:0 lets the ratio win; --stack-h
+           keeps the history rows honest inside it, and they already scroll when
+           there are more than fit. */
+        min-height: 0;
+    }
+
+    /* Display Screen */
+    .screen-container {
+        /* Pinch here is intercepted by our own handler (font/line zoom), so the
+           browser must not also try to zoom. touch-action:none lets us receive
+           the whole gesture; text selection still works because that is driven
+           by long-press, not by a pan/pinch action. */
+        touch-action: none;
+        background-color: var(--screen-bg);
+        /* LCD tone controls (Menu > Preferences > Screen): the glass dims and
+           sharpens like a backlit instrument panel - brightness multiplies
+           every channel, contrast pivots about mid-grey, so the green field
+           lifts while the digits darken. Everything inside the container
+           (lamps, menu surface, chips) follows together; the keypad outside
+           deliberately does not - real hardware has no key-darkness wheel.
+           JS writes both vars from prefs; defaults are identity filters. */
+        filter: brightness(var(--lcd-bright, 1)) contrast(var(--lcd-contrast, 1));
+        border-radius: 8px;
+        /* No padding here: it is computed (proportional, and it absorbs the sub-row
+           remainder). A plain `padding: 12px` in this block silently beat the var
+           declaration above - CSS order, not specificity - which desynchronised the
+           interior sum from the panel height and let flex shave rows to fit. */
+        /* Section gap, not a key gap: slightly wider than the inter-key gutter
+           so 'screen' and 'pad' read as two objects with a seam between them.
+           Was two hand-tuned numbers (15px here, 8px under html.phone) that had
+           drifted apart; now one ratio, and it follows the gutters when they
+           scale. */
+        margin-bottom: calc(var(--key-gutter, 6px) * 1.33);
+        box-shadow: inset 0 2px 5px rgba(0,0,0,0.2);
+        flex-shrink: 0;
+    }
+    /* Annunciator lamps. Small type has hardware precedence - these are
+       annotations, not content. Hidden lamps keep their space (visibility,
+       not display) so the row never reflows when a lamp lights. */
+    .annunciators {
+        /* The lamp strip is one of the panel's proportional parts (see lcdLayout),
+           and so is its type - a fixed 11px lamp on a glass that scales would be the
+           same mistake in miniature. */
+        --ann-h: var(--lcd-lamp-h, 16px);
+        height: var(--ann-h);
+        line-height: var(--ann-h);
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        padding-left: 2px;
+        margin-bottom: 2px;
+        font-size: 11px;
+        font-weight: bold;
+        letter-spacing: 1px;
+/*        color: rgba(43, 43, 43, 0.4); */
+        user-select: none;
+    }
+    .annunciators .lamp { visibility: hidden; }
+    .annunciators .lamp.on { visibility: visible; color: var(--display-text); }
+    /* The fraction-view lamp is permanently lit - its TEXT is the state. */
+    .annunciators .lamp.mode { visibility: visible; }
+    /* ERR is red even on this green glass - a refusal must not read as a
+       mode. Three hard blinks, then off (JS removes the class). */
+    .annunciators .lamp.err.on {
+        color: #b3402e;
+        visibility: visible;
+        animation: err-blink 0.45s steps(1) 3;
+    }
+    @keyframes err-blink { 50% { visibility: hidden; } }
+    /* Copy confirmations. Steady light, display ink - these are acknowledgments,
+       not refusals, so they deliberately do NOT borrow ERR's red blink. JS turns
+       them off on a timer (same pattern as flashErr). Hidden lamps keep their
+       space, so lighting one never reflows the strip. */
+    .annunciators .lamp.cpy.on,
+    .annunciators .lamp.full.on { visibility: visible; }
+
+    .stack-display {
+        /* Tapping is a COPY action here (delegated listener), not a text
+           selection - kill the native touch-hold selection entirely. Its
+           anchor lands wherever the engine feels like, and it could never give
+           the 'copies exactly what you see' guarantee the tap makes. */
+        user-select: none;
+        -webkit-user-select: none;
+        /* --stack-h IS this box: lines x row pitch, written whole by lcdLayout().
+           Consumers take the number as written: nothing subtracts a lamp strip
+           from it ('- 18px' spelled out in two places was how an off-by-one row
+           waited to happen). */
+        height: var(--stack-h, calc(var(--lcd-lines, 5) * var(--lcd-row-h, 26px)));
+        /* NEVER A PARTIAL LINE. History deeper than the window still scrolls (that is
+           a documented interaction), but it must never come to rest mid-row: with rows
+           tiling at exact multiples of --lcd-row-h and snapping mandatory, every rest
+           position is a whole number of lines. Without this the box could settle one
+           glyph-top above a row and show it as a clipped sliver - which reads as a
+           rendering bug even though every pixel of it was 'correct'. */
+        scroll-snap-type: y mandatory;
+        /* The rail column's x, shared with .input-line (which declares the same
+           8px). The stack is a scroll container, so its content box IS its clip
+           box and the label's negative margin cannot reach past this edge - the
+           inset has to be declared here for the visible box to start there. */
+        padding-left: 8px;
+        overflow-y: auto;
+        /* The glass may never shrink this box to make itself fit. Shrinkable,
+           this box would absorb a chrome mismatch (padding/margin disagreeing
+           with the computed interior) by giving up pixels from the history
+           window - and a window 4px shorter than its rows tile leaves the top
+           row cut.
+           With flex-shrink:0 a mismatch can only overflow visibly, which is a bug
+           that gets noticed rather than one that shaves a line. */
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column-reverse;
+    /*    justify-content: flex-end; */
+        align-items: stretch;
+        font-size: var(--lcd-font, 20px);
+        /* Explicit leading keeps stack rows a predictable height (copy 2's idea). */
+        line-height: var(--lcd-line-h, 24px);
+        color: var(--display-text);
+        /* The rule under the history rows is PAINTED, not laid out. As a real
+           border-bottom it lived inside the box's height (border-box), so the window
+           was always 1px shorter than the rows tiling it - the top row lost exactly
+           that much, and 'no partial lines' could never be literally true. An inset
+           shadow draws the same line for zero layout cost. */
+        box-shadow: inset 0 -1px 0 rgba(0,0,0,0.2);
+        /* The gap is computed too (it is part of the panel's composition); a
+           hardcoded 5px here fought lcdLayout's figure and made the interior sum
+           wrong by however much they differed. */
+        margin-bottom: var(--lcd-gap-h, 8px);
+	scrollbar-width: none;
+    }
+
+    .stack-display::-webkit-scrollbar {
+        display: none; /* Chrome/Safari/Webkit */
+    }
+
+    /* Welcome card: the first-run slip, engraved on the glass rather than
+       floated over it. Same fixed-font rule as Menu/Help copy - px sizes that
+       ride --dev-zoom with the frame and ignore the stack-lines detent - so
+       its width budget is a constant per layout (~35 chars at desktop) and
+       zooming can never reflow it. It covers the stack window exactly: top
+       starts under the annunciator strip, max-height IS --stack-h, so no
+       matter how the detents trade pixels with the entry line the card never
+       crosses the divider. Top-aligned on purpose - centring would make it
+       visibly jump as that divider moves; this stays put. pointer-events:none
+       keeps every tap going to the machine underneath: input is keys, not
+       glass, and the copy-tap delegation below never sees the card. */
+    #welcome-card {
+        position: absolute;
+        left: calc(var(--lcd-pad-x, 8px) + 8px);   /* lines up with the row rail */
+        right: var(--lcd-pad-x, 8px);
+        top: calc(var(--lcd-pad-t, 8px) + var(--lcd-lamp-h, 16px));
+        max-height: var(--stack-h, 120px);
+        color: var(--display-text);
+        font-size: 17px;                 /* the Menu/Help copy size, fixed */
+        line-height: 1.35;
+        pointer-events: none;
+        opacity: 1;
+        transition: opacity 0.45s;
+    }
+    #welcome-card[hidden] { display: none; }
+    #welcome-card.fading { opacity: 0; }
+    /* A real menu over the LCD always hides the card - by construction a key
+       press (which dismisses) opens menus, but a fade still draining when the
+       menu opened must not ghost over it. */
+    html.menu-open #welcome-card { display: none; }
+    #welcome-card .wc-title {
+        font-size: 21.25px;              /* the welcome title's 1.25x, kept */
+        font-weight: bold;
+        margin: 0 0 6px 2px;
+    }
+    #welcome-card .wc-body { margin: 0 2px; }
+
+    .stack-item {
+        display: flex;
+        justify-content: space-between;
+        padding-right: 4px;
+        /* Every row gets the same vertical padding that the highlighted level-0
+           value has, so all rows are exactly --lcd-row-h tall. Otherwise the
+           highlighted row is 4px taller than its siblings and pushes one line
+           out of the (exact-multiple) window - the half-clipped line. box-sizing
+           is border-box globally, so this padding sits inside the declared
+           height instead of adding to it. */
+        height: var(--lcd-row-h);
+        padding-top: var(--lcd-row-pad, 2px);
+        padding-bottom: var(--lcd-row-pad, 2px);
+	scroll-snap-align: start;
+    }
+
+    /* The copy rail: one column down the left edge of BOTH display windows -
+       the stack's level labels and the entry line's button below them. Same
+       gesture in both places (copy the FULL stored value), so it gets one class
+       and one look: a faint box that darkens while pressed. Keeping the visual
+       treatment identical is what tells the user these two targets do the same
+       thing; keeping the width identical (--copy-rail-w) is what keeps them
+       actually in one column.
+       The rail sits OUTSIDE the scrollable area of both windows: in the stack it
+       is the row's first flex item, and in the entry strip it is the first flex
+       item of a flex .input-line (#entry-view scrolls on its own), so panning a
+       long number sideways cannot slide the box away and it stays under the
+       finger for a whole hold. That is what makes the position safe to reserve -
+       a target painted over the digits would travel with them.
+       min-width is border-box (global), so it includes this target's horizontal
+       padding; 48px is wide enough to be a real touch target, not just the
+       label's text width. */
+    .copy-rail {
+        min-width: var(--copy-rail-w, 48px);
+        flex-shrink: 0;
+        padding: 3px 12px;
+        border-radius: 5px;
+        background-color: rgba(43, 43, 43, 0.07);
+        cursor: pointer;
+    }
+    /* Both halves darken under the finger. The stack label is a plain span, so
+       it has no activation to hang a state on and takes :active; the entry-line
+       button drives .pressed from its own pointerdown instead, because a press
+       that gets cancelled (a scroll, a drag-off) must leave no trace - and
+       :active on a button is not reliably cleared in every engine when the
+       pointer leaves it mid-press. */
+    .stack-pos:active,
+    .copy-rail.pressed {
+        background-color: rgba(43, 43, 43, 0.16);
+    }
+
+    .stack-pos {
+        /* The level label is an annotation, not part of the number, so it keeps a
+           fixed size instead of scaling with --lcd-font: at the big detents a
+           proportional label was ~27px tall and ate the width the digits need.
+           min-width (not width) + no shrink means '10:' can never overlap or
+           squeeze the value - numbers right-align on a constant right edge, so a
+           wider label column is invisible to them. */
+        /* Deep-copy control: tapping this copies the level's FULL stored value
+           (tapping the number itself copies what is shown). The digits keep
+           their exact size and position; padding + an equal negative margin
+           grow the hit area around them - full row height, wider column - with
+           zero layout shift, and the subtle box marks the enlarged target. Row
+           height caps at ~36px by design (exact tiling), so the target is as
+           generous as the row allows rather than a literal 44px square. */
+        width: auto;
+        white-space: nowrap;
+        text-align: left;
+        font-weight: bold;
+        opacity: 0.6;
+        font-size: var(--lcd-label-font, 12px);
+        /* The negative VERTICAL margin is what makes the box full-row-height with
+           zero layout shift (the row's own vertical padding is --lcd-row-pad,
+           mirrored here).
+           No negative LEFT margin, though it looks free: an overhang into the
+           window's padding puts the label out of column with the entry line's
+           copy box. Both windows declare the same 8px inset, so the two boxes
+           start at one x and a finger aimed anywhere in that strip means
+           'copy in full' whichever row it lands on.
+           (A negative margin could not have pulled the button over to match: the
+           entry strip pins its first flex item to the content edge, where margins
+           are inert - verified by measuring both ways.) */
+        margin: -3px 0 -3px 0;
+    }
+
+    .stack-val {
+        flex-grow: 1;
+        text-align: right;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: var(--lcd-font, 20px);
+    }
+
+    .stack-0-val {
+        font-weight: bold;
+        background-color: rgba(214, 140, 69, 0.3);
+        border-radius: 4px;
+        /* Vertical padding now comes from every .stack-item row (so all rows
+           match); this keeps only the horizontal inset for the highlight.
+
+           ONE variable owns that inset, and it is declared at :root because JS
+           reads it too: the tint costs the digits exactly --lcd-hi-inset-x of
+           width (6px padding each side, given back on the right by the negative
+           margin), and lcdFitChars() subtracts that same number when counting
+           characters a row can hold. Declaring it here rather than spelling 6px
+           twice is what keeps the box and the character budget from drifting -
+           they did drift, and the highlighted line ellipsized a value a plain
+           row showed in full. */
+        padding: var(--lcd-row-pad, 2px) var(--lcd-hi-inset-x, 6px);
+        margin-right: calc(-1 * var(--lcd-hi-inset-x, 6px));
+    }
+
+    .input-line {
+        /* The digits scale with the same --lcd-font so pinch keeps the two
+           windows proportional (a physical LCD has one cell size) - but the
+           LINE BOX does not: its height is the fixed --lcd-entry-h. Tying the
+           height to the font was what made the whole green panel grow/shrink a
+           few pixels per pinch step; with a constant box the panel only changes
+           when --stack-h does, and line-height = height centres the digits. */
+        /* Entry type is computed in JS (lcdLayout): 1.27x the stack digits, capped
+           only so it cannot overflow its own box. Both inputs are proportional, so
+           this one number holds across modes: a min() against a fixed
+           --lcd-entry-h would measure 33px on a phone and 41.6px in the desktop
+           card at the same detent, for no reason the user could see. */
+        font-size: var(--lcd-entry-font, 25px);
+        font-weight: bold;
+        color: var(--display-text);
+        flex-shrink: 0;   /* its box is computed; shrinking it would clip entry digits */
+        min-height: var(--lcd-entry-h, 47px);
+        line-height: var(--lcd-entry-h, 62px);
+        /* Positioning context for the scroll window and the two overflow chips.
+           Clipping starts HERE, not out at .calculator: unbreakable digit runs
+           never wrap, so block overflow would send a long number escaping this
+           box to be cut by whatever ancestor clipped last - the right side going
+           off with no way to reach it. Nothing leaves #entry-view; JS pans it
+           horizontally.
+           The left padding matches the stack window's own 8px inset exactly, so
+           the copy rail starts at the same x in both windows and they read as
+           one column. It costs the number 8px of width (the rail is always
+           there, so that space was never usable anyway); it buys a strip whose
+           clip box - and therefore whose visible rail - lines up with the
+           stack's instead of hanging further left into the panel padding.
+           NOTE: this padding does NOT position #entry-view - an absolutely
+           positioned window ignores its containing block's padding (offsets
+           resolve from the PADDING box). The view carries the same 8px + rail
+           width as its own 'left' (see .entry-view); keep the two in step. */
+        position: relative;
+        /* Same left inset as .stack-display, so the copy rail and the level
+           labels start at one x. */
+        padding-left: 8px;
+        /* A flex row for the same reason the stack rows are one: the rail is a
+           flex item, so nothing to its left can be reached by overflow and the
+           number keeps its own box to scroll in. (As a plain block, an inline-
+           flex child sat on the text baseline and no margin could pull it onto
+           the labels' x - that is what made this strip 8px off for two tries.)
+           align-items:center keeps the digits vertically centred, which is what
+           line-height: var(--lcd-entry-h) did before; #entry-text's auto margin
+           still right-aligns a number that fits and collapses to zero once it
+           overflows. */
+        display: flex;
+        align-items: center;
+        overflow: hidden;
+        /* No native text selection in either display window. Over the entry
+           line a drag is a PAN; when the pan ran out of travel (or the finger
+           outran it) the same gesture fell through to selection, which drew
+           blue rectangles over an LCD that has no use for them - and copying
+           from here is an explicit action now (the left rail, long-press, or
+           Ctrl-C). The caret stays exactly where it was: suppressing selection
+           must never move it, so the guard is 'no selection', not 'select all'. */
+        user-select: none;
+        -webkit-user-select: none;
+    }
+    /* ...but a press-and-hold inside the number is PASTE (see attachEntryPan),
+       and a control that visibly darkens must darken under the finger at the
+       moment it fires, not on release. */
+    #entry-view.paste-armed { background-color: rgba(43, 43, 43, 0.16); }
+
+    /* The entry line's half of the copy rail (see .copy-rail): a button in the
+       same column as the stack level labels, holding the whole height of the
+       entry box. It reads '>>' and wears the label look (same 12px bold, same
+       left alignment, same dimming as .stack-pos) because that is what it is -
+       the entry line's row label - with copy as its unlabeled extra duty, one
+       gesture in both halves of the column. The stack rows' text starts at
+       8px window inset + 12px rail padding; matching that exactly (same two
+       numbers here, and justify-content:flex-start instead of centring) puts
+       '>>' on the same x as 'X:', 'Y:', 'Z:', '0:'. */
+    #entry-copy {
+        /* A flex item of .input-line first, and its own left-aligned box second. */
+        display: inline-flex;
+        align-items: center;
+        justify-content: flex-start;
+        height: var(--lcd-entry-h, 62px);
+        /* Only the vertical padding is overridden - horizontal padding lives in
+           .copy-rail and overriding it here would break column alignment with
+           the stack labels. */
+        padding-top: 0;
+        padding-bottom: 0;
+        border: none;
+        border-radius: 5px;
+        font-family: inherit;
+        font-size: 12px;   /* = .stack-pos: it is a label, not part of the number */
+        line-height: 1;
+        color: var(--display-text);
+        opacity: 0.6;
+    }
+
+    /* Horizontal window onto the entry number. A flex row whose single item has
+       margin-left:auto: while the number fits, the auto margin eats the slack
+       and it sits flush right like a calculator always has; once the number is
+       wider than the window, auto margins collapse to zero, the text starts at
+       the left edge and overflows RIGHT - which, unlike right-aligned overflow,
+       is reachable by scrollLeft. JS owns scrolling (overflow stays hidden:
+       touch-action:none on the screen already killed native panning) so the
+       cursor can be kept in view; a pointer drag pans the window directly. */
+    .entry-view {
+        /* ABSOLUTE - and it has to stay that way for a non-obvious reason:
+           .calculator is width:auto (fit-content, clamped 320-450px), so any
+           in-flow box here lets its content's max-content size widen the whole
+           panel - a long number would physically grow the LCD. An out-of-flow
+           window contributes nothing to intrinsic width, which is what keeps
+           the panel its ratio-locked size. min-width:0 does NOT fix that (it
+           permits shrinking; it does not stop the max-content contribution),
+           and neither does overflow:hidden (that zeroes only the MIN-content
+           contribution). Reproduced: flex item = 369px -> 410px on overflow.
+
+           What it must NOT be is inset:0 - absolute offsets resolve against
+           .input-line's PADDING box, so 'left:0' covers the rail column and a
+           long number paints straight through the '>>' label - the button's
+           faint translucent box floating on top. The fix is
+           this left offset: out of flow for width purposes, but starting where
+           the rail ends - 8px window inset + one rail column, the same numbers
+           .input-line's padding-left and #entry-copy's min-width use, so the
+           two cannot drift. Measured identical to the flex-item version at
+           every scroll offset; the pan/tap target is unchanged for every pixel
+           that ever held a digit. */
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: calc(8px + var(--copy-rail-w, 48px));
+        right: 0;
+        display: flex;
+        align-items: center;
+        overflow: hidden;
+        white-space: nowrap;
+    }
+    #entry-text {
+        margin-left: auto;
+        flex: none;             /* never squish - overflowing is the point */
+    }
+
+    /* The entry cursor: drawn, not typed. A '|' character inside the text would
+       read as a 1 on these digits and shove every character after it sideways
+       by its own advance width. An empty inline-block costs a fixed 2px
+       whatever the pinch step, and is free to blink.
+
+       It lands exactly on the text baseline for free: an inline-block with no
+       in-flow content takes its BASELINE as its bottom margin edge, so a box of
+       height H rises H above the baseline - which is where a cursor belongs,
+       beside digits that also stand on the baseline (0.78em ~ their cap-height,
+       and in em so it tracks them through every pinch step). At 62px leading
+       the strut already reaches higher than that, so the line box never grows:
+       no digit moves vertically by a pixel.
+
+       Gray, not display ink - a cursor is a mark ABOUT the text, not a character
+       in it, so it must never compete with a digit to be read. #6e7568 on the
+       #9ea792 glass sits well below the #2b2b2b digits in contrast.
+
+       Slow, and hard-edged (steps) rather than fading: same mechanism as
+       err-blink above, deliberately - visibility keeps the box laid out, which
+       is what keepCursorInView() measures to scroll the window. A display:none
+       blink would report a zero rect and the view could lose the cursor.
+       And because every keystroke re-renders this span, its animation restarts
+       from 'visible': the line holds steady while typing and only resumes
+       blinking once the entry stops changing, which is what a cursor should do. */
+    #caret {
+        display: inline-block;
+        width: 2px;
+        height: 0.78em;
+        background-color: #6e7568;
+        animation: caret-blink 1.2s steps(1) infinite;
+    }
+    @keyframes caret-blink { 50% { visibility: hidden; } }
+    /* A blink is motion a user may not want; a steady gray line says the same
+       thing without strobing. */
+    @media (prefers-reduced-motion: reduce) {
+        #caret { animation: none; }
+    }
+
+    /* '…' chips: shown over an edge only while text continues that way, so a
+       number that merely fills the window stays clean. Opaque background sits
+       on top of the digits it replaces. */
+    .ovf {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        display: none;
+        align-items: center;
+        padding: 0 2px;
+        background-color: var(--screen-bg);
+        color: var(--display-text);
+        pointer-events: none;
+    }
+    .ovf.on { display: inline-flex; }
+    /* The chips are absolute in .input-line's padding box, so the LEFT chip
+       must start where the number window starts - past the 8px inset AND the
+       rail column - or it would blank a strip of the '>>' label whenever the
+       number scrolls. (Right edge needs no such offset: the view ends there.) */
+    .ovf-left  { left: calc(8px + var(--copy-rail-w, 48px)); }
+    .ovf-right { right: 0; }
+
+    /* --- Menu mode: LCD takeover ------------------------------------------
+       The menu is a modal surface that replaces the stack + entry line inside
+       the SAME green window (the hardware metaphor: it is all one LCD). It is
+       plain HTML/CSS boxed inside .screen-container - standard list rows and
+       paragraphs, only styled to the panel's palette. While html.menu-open:
+       the calculator surfaces hide, the menu fills exactly their combined
+       height (stack window + 5px gap + entry line), and native vertical pan
+       replaces pinch (touch-action:none on the screen would otherwise eat
+       the scroll - the ancestor value wins, so it is relaxed here). */
+    html.menu-open .stack-display,
+    html.menu-open .input-line { display: none; }
+    html.menu-open .screen-container { touch-action: pan-y; }
+
+    .menu-display {
+        display: none;
+        /* EXACTLY the area the stack + entry line occupy. openMenu()/showWelcome()
+           measure that area before hiding it and hand it in as --menu-h; this
+           calc() is only the never-measured fallback, and it approximates
+           borders and margins - every CSS tweak silently changes what this
+           calc() describes, which is why JS measures rather than reconstructs.
+           Two subtractions, because the area being replaced is made of two
+           boxes: the stack window's 18px annunciator strip (which lives inside
+           --stack-h but is not part of the menu), and the 5px margin-bottom gap
+           that separates it from the entry line. Adding that gap instead of
+           subtracting it errs 10px out - doubled to 22px short on a phone,
+           where --lcd-entry-h is overridden to 48px and the same wrong sign
+           lands against a smaller number. That margin is space between the two
+           rows being replaced, not part of either one.
+           Still 1px under what measureLcdArea() stores (offsetHeight counts the
+           stack window's 1px border-bottom), which is the point: this fallback
+           approximates from constants and errs a hair small rather than
+           assuming borders it cannot see. */
+        /* The menu replaces the stack window AND the entry line, so it spans both -
+           --stack-h is exactly the stack window (no lamp strip inside it to
+           subtract), so this sum needs no correction. */
+        height: var(--menu-h,
+                    calc(var(--stack-h, calc(var(--lcd-lines, 5) * var(--lcd-row-h, 26px)))
+                         + var(--lcd-gap-h, 8px)
+                         + var(--lcd-entry-h, 47px)));
+        overflow-y: auto;
+        scrollbar-width: none;
+        color: var(--display-text);
+        font-size: 17px;                 /* menu copy is dense; fixed size */
+        /* Sizing quarantine. The framed desktop layout sizes .calculator to
+           fit-content (width:auto, max-width 450px), and a block's contribution
+           to that is its MAX-CONTENT width - for this element, the longest
+           paragraph as ONE unwrapped line (the preference hints are 300+ chars).
+           Left alone, opening a menu widens the whole calculator to the 450px
+           cap. width:0 removes the contribution from intrinsic sizing
+           entirely; min-width:100% restores the used width to fill the screen.
+           (Percentages resolve against the parent's definite width, so nothing
+           is circular - this is the standard scroll-container quarantine.)
+           overflow-wrap keeps long tokens like 'Scientific/Engineering' inside
+           the column instead of earning themselves a horizontal scrollbar. */
+        width: 0;
+        min-width: 100%;
+        overflow-wrap: break-word;
+    }
+    .menu-display::-webkit-scrollbar { display: none; }
+    html.menu-open .menu-display { display: block; }
+
+    .menu-title {
+        font-weight: bold;
+        font-size: 14px;
+        opacity: 0.6;
+        margin: 2px 0 6px 2px;
+    }
+    .menu-item {
+        display: flex;
+        gap: 10px;
+        padding: 8px 6px;
+        border-radius: 4px;
+        cursor: pointer;
+    }
+    .menu-item .menu-num { opacity: 0.6; min-width: 12px; }   /* label only */
+    .menu-val { margin-left: auto; opacity: 0.75; font-weight: normal; }
+    /* Numeric editor: the value IS the screen - big, with a static caret.
+       (No cursor movement by design: <=3-digit integers appended at the end,
+       BS/C handle mistakes.) */
+    .menu-edit-val {
+        font-size: 30px; font-weight: bold; text-align: right;
+        padding: 2px 6px 0 2px; min-height: 34px;
+    }
+    .menu-caret { font-weight: normal; opacity: 0.85; margin-left: 1px; }
+    .menu-toggle-val {
+        font-size: 26px; font-weight: bold; text-align: center;
+        padding: 6px 2px; cursor: pointer;
+    }
+    /* Armed destructive confirm: red, unmistakable - the one place the LCD
+       is allowed to shout. */
+    .menu-toggle-val.armed { color: #b3402e; }
+    .menu-hint { font-size: 12px; opacity: 0.75; margin: 8px 2px 0 2px; line-height: 1.35; }
+    /* Unsaved-change line on a choice screen: shown only while the choice on
+       screen differs from the stored one, and above the value so the shortest
+       LCD cannot clip it. Bold and full-strength because unlike a hint this is
+       not explanation, it is a debt - something still has to be committed. */
+    .menu-keys { margin: 0 0 4px 2px; opacity: 1; font-weight: bold; }
+    .menu-item.sel { background-color: rgba(214, 140, 69, 0.35); font-weight: bold; }
+    /* '?' affordance on a row that has a description page, at the far right
+       after any live value. Deliberately quiet (thin ring, half strength) so it
+       reads as "more about this" and never competes with the label or the
+       value; it is a separate tap target from the row itself, which keeps a
+       constant row's tap meaning INSERT even when the finger lands here. */
+    .menu-q {
+        flex: none; min-width: 21px; height: 21px; margin-right: -2px;
+        display: inline-flex; align-items: center; justify-content: center;
+        border: 1px solid currentColor; border-radius: 50%;
+        font-size: 12px; font-weight: bold; opacity: 0.5;
+    }
+    .menu-q:active { opacity: 1; }
+    /* The register browser's per-row delete. Same ring, same size and position as
+       '?' so the two grammars line up - a mark at the right edge of the row means
+       "the second thing you can do to this row" whichever screen you are on - but
+       it is the destructive one, so it borrows the armed-confirm red at full
+       strength instead of the neutral half-opacity. Colour alone carries that:
+       the glyph is a multiplication sign, which reads as 'times' until you have
+       seen it once, and the red is what tells you not to tap it idly. */
+    .menu-del { color: #b3402e; opacity: 0.85; border-color: currentColor; }
+    .menu-del:active { opacity: 1; background-color: rgba(179, 64, 46, 0.18); }
+    /* Constant description page (row '?', the '?' softkey, or right arrow).
+       The digits are the point, so they get their own wrapped block: a
+       64-digit constant has no spaces and must break mid-string rather than
+       overflow the LCD. */
+    .const-sym { font-size: 25px; font-weight: bold; margin: 0 2px 4px 2px; }
+    .const-name { font-size: 14px; font-weight: normal; opacity: 0.8; }
+    .const-val {
+        font-size: 15px; font-weight: bold; line-height: 1.3;
+        word-break: break-all; overflow-wrap: anywhere;
+        margin: 0 2px 10px 2px;
+    }
+    .const-meta {
+        font-size: 12px; opacity: 0.75; line-height: 1.35;
+        margin: 8px 2px 0 2px;
+    }
+    .menu-page p { margin: 0 0 10px 2px; line-height: 1.35; }
+    /* Chapter headings inside Help/About. Bold alone stops reading as a
+       heading once sections are themselves bold - so: bigger, and underlined
+       with a hairline that
+       only spans the words themselves (an inline background paints behind the
+       text, never past its last glyph). */
+    .menu-page .menu-h {
+        font-weight: bold;
+        font-size: 1.08em;
+        margin-top: 16px;
+        padding-bottom: 2px;
+        border-bottom: 1px solid rgba(43, 43, 43, 0.22);
+    }
+    /* Inline tappable word inside menu copy. Styled as a link, not a button:
+       it sits inside a sentence,
+       and this calculator has no other hyperlinks so there is nothing else for
+       it to be confused with. Underlined rather than coloured - the LCD palette
+       is one dark ink on green glass, and the mode lamps already own colour. */
+    .menu-link {
+        text-decoration: underline;
+        font-weight: bold;
+        cursor: pointer;
+    }
+    /* External links from a doc page ([text](https://…)). Same underline-and-
+       bold language as .menu-link - the LCD palette is one ink on green glass,
+       and the mode lamps already own colour - plus the browser's default link
+       blue suppressed so an href cannot be the one bright thing on screen. */
+    .menu-page a {
+        color: inherit;
+        text-decoration: underline;
+        font-weight: bold;
+        cursor: pointer;
+        overflow-wrap: anywhere;
+    }
+    /* Tappable back header on pages - the touch route out that does not
+       require finding the softkey strip mid-scroll. */
+    .menu-back {
+        display: inline-block;
+        padding: 4px 10px;
+        margin: 0 0 6px 2px;
+        border-radius: 4px;
+        background-color: rgba(0, 0, 0, 0.12);
+        font-size: 14px;
+        font-weight: bold;
+        cursor: pointer;
+    }
+
+    /* Inert keypad while the menu owns the screen: every key that has no menu
+       meaning dims and stops receiving taps - the same 'present, legible,
+       dead' language as empty registers. The five softkeys (top row) and
+       ENTER stay live (.soft-live); labels/handlers are swapped in JS and
+       restored by updateButtonStates() on exit. */
+    html.menu-open .keypad button { opacity: 0.35; pointer-events: none; }
+    html.menu-open .keypad button.soft-live { opacity: 1; pointer-events: auto; }
+
+    /* Keypad */
+    .keypad {
+        /* The app owns its gestures: no browser pinch-zoom or double-tap zoom
+           anywhere on the keypad. */
+        touch-action: none;
+        display: grid;
+        /* minmax(0, 1fr), NOT 1fr. A bare 1fr track has an automatic minimum of
+           min-content, and the key lock's white-space:nowrap makes min-content
+           the WHOLE label - so 'Deg / Rad' was widening column 1 (measured
+           69px against its sisters' 54px on a 350px card) and every row of it.
+           Zero floor: five columns are equal because geometry says so, never
+           because the text agreed. A label too big for its key now overflows
+           visibly - which fitLabels() exists to catch. */
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-template-rows: repeat(9, auto);
+        /* Proportional gutters. --key-gutter, --key-font and --key-radius all
+           come from syncDeviceScale(), which measures ONE RENDERED KEY CELL -
+           not the device width, because the two-column bed has ten columns and
+           a device-width ratio silently assumed five (landscape type came out
+           at double the intended size). Ratios are what the eye reads: a fixed
+           6px between keys that are 94px on a phone and 54px on a desktop card
+           is a different design at each, and half that again in landscape. */
+        gap: var(--key-gutter, 6px);
+        flex-grow: 1;
+        overflow: hidden;
+    }
+
+    /* The two key groups are layout-invisible by default: their buttons are laid
+       out as direct items of the single .keypad grid above, so the portrait /
+       desktop layout is byte-for-byte what it always was. Only html.wide (set by
+       JS when the viewport is much wider than it is tall) gives them boxes, and
+       then .keypad itself becomes the invisible one - see the split rules. */
+    .keys {
+        display: contents;
+    }
+
+    button {
+        border: none;
+        /* --btn-pad is the resting key height driver; fitKeys() only ever shrinks
+           it, and only when the fixed layout genuinely does not fit. */
+        padding: var(--btn-pad, 14px) 0;
+        /* Key type scales with the DEVICE, not with a constant. A key face
+           pinned at 16px inside a track that grows from 54px to 174px reads as
+           small type in an empty box (big windows) and as an overflowing label
+           (small ones) - the same complaint at both ends. --key-font is
+           dev-w x ratio; --lbl-fit is fitLabels() per-key shrink for a label
+           that still would not fit (1 when it does), so the two multiply. */
+        font-size: calc(var(--key-font, 16px) * var(--lbl-fit, 1));
+        font-weight: bold;
+        border-radius: var(--key-radius, 5px);
+        cursor: pointer;
+        /* transition:all is banned here because 'all' includes HEIGHT: any
+           content-driven height change (a relabelled key growing a row) would
+           get a visible 100ms slide, and fitKeys()'s legitimate flattening on
+           resize would animate the whole keypad. The only properties that ever
+           legitimately animate are the tint of a press and the scale; name
+           them, so height can never ride along. */
+        transition: background-color 0.1s, transform 0.1s;
+        user-select: none;
+    }
+
+    /* fitLabels()'s measuring stick: styled per key from the button's own
+       computed font, off-flow and invisible, so a label can be measured at its
+       natural width without any of them changing layout - no reflow, no
+       feedback loop through the very tracks being fitted. Lives in the host
+       document (see fitLabels), because while popped out that is where the
+       keys are. */
+    .lbl-probe {
+        position: absolute;
+        left: -9999px;
+        top: 0;
+        visibility: hidden;
+        white-space: pre;
+    }
+
+    button:active {
+        transform: scale(0.95);
+    }
+    /* Touch press state driven by JS: the keypad's touchstart preventDefault
+       (see the haptics block) retires :active AND native click synthesis for
+       touches, so the press handler adds this class instead. Same transform
+       as button:active - a touched key looks exactly like a clicked one, and
+       sliding off lifts it by coordinate, not by luck of capture. */
+    .keypad button.pressed {
+        transform: scale(0.95);
+    }
+
+    /* Key heights are LOCKED to a declared formula, never handed to the label.
+       Left to itself a key's height is padding + the text's natural line box,
+       and that box depends on the font METRICS of whatever glyph the label
+       happens to use: 'log_y(x)' carries a real <sub> that drops below the
+       baseline, and superscript faces (eˣ, ˣ√y, x²) fall back to a different
+       font whose ascent is taller. Fn/Inv repaint labels in place, so the row
+       they land on grows or shrinks by ~2-5px per toggle - and because grid
+       rows stretch every key in them to the tallest, one odd label moves the
+       whole row. A calculator's keys are furniture; touching a modifier may change
+       what a key SAYS, never how big it is.
+       THE LOCK IS AN EXPLICIT HEIGHT, not an emergent one. The first version
+       of this lock relied on line-height:1 + padding to produce
+       height = 2 x --btn-pad + 1em - but 'auto' height still CONTRIBUTES the
+       line box to the track's max-content size, so any key whose face is
+       bigger than the base (the 26px ÷×−+, the .btn-half arrows with their
+       own padding) lifts its whole row: the auto tracks then disagree with
+       each other, and the number pad ended up ~10% taller than the function
+       block for a reason nothing in the layout intended. A DECLARED height
+       makes every button's contribution identical - the track can only be
+       what the formula says - so no label, face size or fallback font can
+       move a key, and the rows tile evenly at every --btn-pad state
+       (fitKeys() flattening, desktop Model B, the phone's flex-grow slack).
+       The formula: height = 2 x --btn-pad + 16px, the 16px being the base
+       key face. --btn-pad remains the one slack lever: fitKeys()/desktopFit()
+       still flatten or flow it, and every row moves with it in lockstep.
+       line-height:1 stays (it pins the line box, so the flex centring below
+       has a predictable item), and display:flex keeps the glyph centred in
+       the DECLARED box: the 26px operator faces now simply overflow their
+       16px line box symmetrically - which is exactly what the flex/overflow
+       rule was written for - instead of driving the row height. Nothing
+       clips - buttons carry no overflow rule. Scoped to .keypad: the
+       install-chip buttons live outside it and keep their content-sized shape.
+       This formula is the DESKTOP CARD's lock (fixed frame, Model B flows
+       the slack through --btn-pad). The two layouts whose bed fills a live
+       viewport opt back out and let 1fr tracks own the rows instead - the
+       phone's full-bleed stretch bed (see html.phone .keypad) and the wide
+       landscape split - with the buttons stretching to fill. The content-
+       independence this lock exists for holds in all three: declared px on
+       the card, fixed-floor fr tracks on the stretch beds. */
+    .keypad button {
+        height: calc(var(--btn-pad, 14px) * 2 + 16px);
+        line-height: 1;
+        white-space: nowrap;   /* the other half of the lock: a label WIDER
+                                  than the key must overflow sideways, not
+                                  wrap and double the key's height - every
+                                  real face is one short line, so this costs
+                                  nothing today and keeps 'height never
+                                  follows content' true unconditionally */
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+    /* The one label with markup - log_y(x) on the pow key's Fn face. A real
+       <sub> shifts its inline box below the baseline, and a shifted box DOES
+       grow the line box even at line-height:1 (the strut is not the only
+       contributor). Neutralise it: zero-height inline box (line-height:0)
+       contributes nothing to layout, and relative positioning moves PAINT
+       only - the subscript still reads as a subscript, but it can never
+       participate in row sizing again. */
+    .keypad button sub {
+        font-size: 0.72em;
+        line-height: 0;
+        vertical-align: baseline;
+        position: relative;
+        bottom: -0.35em;
+    }
+
+    /* Button Styles */
+    .btn-num { background-color: var(--btn-dark); color: white; position: relative; }
+
+    /* STO/RCL arming. While a register pick is armed, every digit key grows a
+       corner tag naming what digits mean right now - modal state you cannot
+       see is modal state that looks like a dead key. The tag COLOUR carries
+       occupancy: orange = the register holds a value, dim grey = empty (JS
+       mirrors registers[] onto the buttons as .reg-filled). That colour map is
+       what lets every invalid pick be a silent no-op instead of a dialog: you
+       can see why nothing happened. No dialog belongs in this flow - it is a
+       calculator, and calculators do not interrupt you with windows.
+       Targets [data-reg] rather than .btn-num so π and '.' stay untagged;
+       html.sto-armed / rcl-armed / clr-armed are toggled on <html>.
+       The corner is dead space on these keys: labels are centred. */
+    html.sto-armed .btn-num[data-reg]::before,
+    html.rcl-armed .btn-num[data-reg]::before,
+    html.clr-armed .btn-num[data-reg]::before {
+        content: 'Sto';
+        position: absolute;
+        top: 2px;
+        left: 4px;
+        /* em is right HERE (unlike the button rules above): pseudo-content
+           resolves against its originating element's font, so these Sto/Rcl/Clear
+           chips ride the key face - and its fit factor - for free. 0.8125 =
+           today's 13px at the tuned default. */
+        font-size: 0.8125em;
+        line-height: 1;
+        color: rgba(255,255,255,0.35);      /* empty register */
+    }
+    html.rcl-armed .btn-num[data-reg]::before { content: 'Rcl'; }
+    html.clr-armed  .btn-num[data-reg]::before { content: 'Clr'; }
+    html.sto-armed .btn-num[data-reg].reg-filled::before,
+    html.rcl-armed .btn-num[data-reg].reg-filled::before,
+    html.clr-armed  .btn-num[data-reg].reg-filled::before {
+        color: var(--btn-orange);           /* holds a value */
+    }
+
+    /* Clear lives only in the store flow. While STO is armed the '.' key grows
+       a 'Clear' tag; pressing it enters clear mode, where the word lights up
+       on the key, digits clear single registers (their tags visibly dim - that
+       IS the proof), and ⌫ grows a 'Clear 0-9' tag - the ten keyed slots only,
+       which is what those digits name. Emptying them takes two deliberate presses
+       ('.' then ⌫) and never a popup; emptying registers BEYOND 0-9 is not available
+       here at all, it lives under Menu > Registers. */
+    html.sto-armed #key-dot::before {
+        content: 'Clear';
+        position: absolute;
+        top: 2px;
+        left: 4px;
+        /* em is right HERE (unlike the button rules above): pseudo-content
+           resolves against its originating element's font, so these Sto/Rcl/Clear
+           chips ride the key face - and its fit factor - for free. 0.8125 =
+           today's 13px at the tuned default. */
+        font-size: 0.8125em;
+        line-height: 1;
+        color: rgba(255,255,255,0.35);
+    }
+    html.clr-armed #key-dot {
+        box-shadow: inset 0 0 12px var(--btn-orange);
+    }
+    html.clr-armed #key-dot::before {
+        content: 'Clear';
+        position: absolute;
+        top: 2px;
+        left: 4px;
+        /* em is right HERE (unlike the button rules above): pseudo-content
+           resolves against its originating element's font, so these Sto/Rcl/Clear
+           chips ride the key face - and its fit factor - for free. 0.8125 =
+           today's 13px at the tuned default. */
+        font-size: 0.8125em;
+        line-height: 1;
+        color: var(--btn-orange);
+        font-weight: bold;
+    }
+    /* ⌫ must be positioned for its corner tag to land on it: unlike .btn-num
+       (which carries position:relative for the digit tags), this is a
+       .btn-func, and an absolutely-positioned ::before with no positioned
+       ancestor resolves against the VIEWPORT - the tag was being painted at
+       the page's top-left corner, behind the calculator panel. It only
+       appeared while held because button:active's transform(scale) turns the
+       key into its own containing block for abspos descendants; releasing it
+       let the tag drift away again. */
+    #key-bs { position: relative; }
+    html.clr-armed #key-bs::before {
+        /* 'Clear 0-9', not 'Clear All': this key empties the ten keyed slots and
+           nothing else. The SSTO-named registers beyond them are cleared by
+           Menu > Registers > Clear all, which asks twice - see clearKeyedRegisters
+           for why the scopes differ and why only that one is confirmed. Digits
+           run a touch wider than letters, and the tag still has room (abspos at
+           left:4px, buttons clip nothing). */
+        content: 'Clear 0-9';
+        position: absolute;
+        top: 2px;
+        left: 4px;
+        font-size: 12px;
+        line-height: 1;
+        color: var(--btn-orange);
+    }
+
+    /* The armed key itself glows, so the eye can find its way back to it. */
+    html.sto-armed [data-func="sto"],
+    html.rcl-armed [data-func="sto"] {
+        box-shadow: inset 0 0 12px var(--btn-orange);
+    }
+    /* Fn/Inv lock state: a corner LED, not a glow. The first attempt borrowed
+       the STO/RCL orange inset glow; on screen it washed out against the Inv
+       key's red fill and barely read over Fn's purple. The hardware metaphor
+       wins instead: theoretical key caps carry indicator lamps, so a locked
+       modifier lights a small green LED - the palette's one mode-ON green,
+       --led-green, shared with the Deg lamp - through a lens in the key's
+       upper-left corner. Green stays legible on both fills; the radial
+       gradient (highlight -> body -> dark rim) alone carries the lens read.
+       A bloom box-shadow was tried and dropped: everything else in the UI is
+       flat, and the glow looked like a light leak rather than a lamp - at
+       6px the dome shape does the work without it. Drawn with ::after: the
+       digit keys' Sto/Rcl/Clr corner tags occupy ::before, so a second
+       indicator system here keeps its own slot even if those caps ever grow
+       tags of their own. */
+    .btn-fn, .btn-inv { position: relative; }
+    .btn-fn.mod-armed::after,
+    .btn-inv.mod-armed::after {
+        content: '';
+        position: absolute;
+        top: 7px;
+        left: 7px;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 35% 32%,
+                    #b9e4b9 0%, var(--led-green) 55%, #2e7d32 100%);
+    }
+    /* The big face is deliberate: ÷×−+ on orange need the extra size/weight
+       to read at a glance. It is paint now, not layout - the .keypad button
+       height formula ignores font-size, so these keys cannot lift their row
+       the way an auto-height key's line box used to. */
+    .btn-op { background-color: var(--btn-orange); color: black;
+              /* --op-font is --key-font x the tuned 26/16 emphasis, so ÷×−+
+                 stay louder at every size without outrunning their cells. */
+              font-size: calc(var(--op-font, 26px) * var(--lbl-fit, 1));}
+    .btn-func { background-color: var(--btn-light); color: white;}
+    /* The clear key's face: an ordinary gray function key wearing a linen
+       WORD. A blue background as the find-me accent would (a) speak in the
+       mode-chip colour while meaning no mode and (b) leave nothing for the
+       shift to change - under Fn the whole bed repaints except this one plain-C
+       key, so the one unshifting face reads like it reports a state. Colouring
+       the WORD instead keeps the key findable at a glance,
+       stays honest under every tint (the background now repaints freely), and
+       reserves full saturation for what it already meant: orange commits,
+       gold destroys, and C just clears a line.
+
+       POSITION MATTERS: this rule sits BEFORE .btn-fn-a on purpose. Both are
+       single class selectors, so the later one wins when the key carries both
+       classes - which is exactly what we want, because Fn-shifted AC must turn
+       purple AND gold like every other alternate face. Move this rule below
+       .btn-fn-a and AC shows linen letters on purple, diluting the one word on
+       the bed that has to be READ. */
+    .btn-clear { color: var(--clear-linen); }
+
+    /* AC gets gold letters - the one documented exception to "a Fn-shifted face is
+       white on purple".
+
+       The contract exists so a shifted key is unmistakable, and AC obeys it: it goes
+       purple like every other alternate face. But AC is also the only key on the bed
+       that throws work away, and once purple it sat among the tinted keys looking
+       exactly as dangerous as sin->sinh. Colouring the WORD separates 'an alternate
+       function' from 'the destructive one', which is worth breaking a rule for - and
+       the purple stays, so nothing about how Fn reads is lost.
+
+       Why this selector needs no thought about order: two classes (0,2,0) beat the
+       single-class .btn-fn-a (0,1,0), so the letters keep their colour wherever these
+       two rules sit relative to each other. Only `color` is claimed here; the purple
+       BACKGROUND still arrives from .btn-fn-a.
+
+       WHY GOLD AND NOT THE OPERATOR ORANGE, measured on the Fn purple (#6b4c9a) it
+       actually sits on - orange fails it:
+           white   6.72:1   what every other Fn face uses
+           orange  2.46:1   below the 3:1 large/bold floor
+           gold    4.79:1   clears AA for normal text
+       Orange is a BACKGROUND colour here (black on orange reads 7.70:1); as ink
+       over purple it would be the hardest label on the bed to read, on the one
+       key where reading it matters most - and least reliable exactly when it
+       hurts (glare, dim screen). Gold keeps the 'not white' signal at roughly
+       double the contrast. It
+       also stays out of orange's lane: orange means compute/commit (plus, divide,
+       ENTER), which AC emphatically is not.
+
+       If you retune this, go LIGHTER rather than deeper - depth and legibility trade
+       off hard against this purple. The darkest gold still clearing 4.5:1 is about
+       #f5d400 (4.58:1); goldenrod #daa520 manages only 3.00:1, and anything deeper
+       stops being a warning you can read. */
+    .btn-clear.btn-fn-a { color: var(--warn-gold); }
+    .btn-fn { background-color: #6b4c9a; color: white;}
+    .btn-inv { background-color: #d65a45; color: white;}
+    .btn-fn-a { background-color: #6b4c9a; color: white;}
+    .btn-inv-a {
+        box-shadow: 0 0 0px #d65a45, inset 0 0 15px #d65a45;
+        border-color: #d65a45;
+    }
+
+    /* Corner brackets: two round-shouldered hoops - one over the word, one under -
+       marking the one key you reach for when you need to get into the machine.
+       They replaced a closed ring (the stadium pill): an enclosed outline reads as
+       a focus ring or a disabled chip in every GUI vocabulary users bring with
+       them, while an OPEN shape can only read as a frame around the word - 'a
+       portal, not a control', which is exactly what Menu is. Still no fourth
+       colour, because every hue on this bed already means something (orange =
+       compute/commit, purple = Fn, red = Inv) and any new one would have to
+       contradict them; an outline says "a different class of key" without joining
+       that argument. At 0.62 alpha the stroke sits about 4:1 against the gray face
+       - clearly drawn, quieter than the label itself.
+
+       Drawn as pseudo-elements on purpose. The modifier tables rewrite any
+       labelled face they own (paintKey writes through setLabel), so a <span>
+       in the markup would be wiped by the first repaint that touched the key.
+       Brackets that belong to the KEY rather than to the LABEL can never go
+       stale.
+
+       Out of flow, so they cannot join the row-height arithmetic the .keypad
+       button lock protects; pointer-events:none keeps every tap with the button.
+
+       Vertical size comes from the TYPE, not from the key, exactly as the ring's
+       did: each hoop is half a label + 3px and they straddle the centreline with
+       a 2px gap, so the pair spans 1em + 8px - the height the pill held at its
+       honest minimum on a short screen (fitKeys() flattens --btn-pad to its 5px
+       floor there, where the key itself shrinks to about 26px). The hoops never
+       close over the word they frame. */
+    .btn-pill { position: relative; }
+    .btn-pill::before, .btn-pill::after {
+        content: '';
+        position: absolute;
+        /* Horizontal inset proportional, with a floor. A fixed inset looks
+           obvious and fails: 'Menu' is the widest label on the bed (~42px bold,
+           wider on some fallbacks) and cells fall to ~58px on a 320px phone, so any
+           inset much over 4px puts the hoops through the word. 7% shrinks with the key
+           instead, and the floor keeps them off the edge on wide desktop cells. */
+        left: max(4px, 7%); right: max(4px, 7%);
+        height: calc(0.5em + 3px);
+        border: 2px solid rgba(255, 255, 255, 0.62);
+        pointer-events: none;
+    }
+    /* Width of the gap that makes the pair a PORTAL rather than a box. em, so
+       it scales with the key face like everything else on the bed - at 16px this
+       is 4px per hoop (8px total). The value matters: it used to be 1px, and the
+       comment beside it read 'the gap between the hoops is empty space, not a
+       hairline, or the pair silently becomes a box again'. Correct rule, wrong
+       number - 2px total renders as a hairline at every real size, so the key
+       drew exactly the enclosed ring this design rejected (it reads as selected
+       in every screenshot). An open shape has to be visibly open. */
+    .btn-pill::before {
+        bottom: calc(50% + max(3px, 0.25em));
+        /* The open side carries no border at all - see the note above. */
+        border-bottom: none;
+        border-radius: 5px 5px 0 0;
+    }
+    .btn-pill::after {
+        top: calc(50% + max(3px, 0.25em));
+        /* Same rule: the open side has no border. */
+        border-top: none;
+        border-radius: 0 0 5px 5px;
+    }
+       /* KEYBOARD SHORTCUT HINTS - Menu > Preferences > Key shortcuts.
+       Two marks, both drawn in the key's own ink (currentColor): a hint may
+       never be harder to read than the label it annotates, and inheriting the
+       face colour means white on gray, white on Inv red, white on Fn purple -
+       correct everywhere with no palette argument. paintKbdHints() underlines
+       the shortcut letter where that letter stands in the label at the same
+       case; only where none does (√x, xʸ, Γ(x), markup faces) does the
+       character ride the upper-right corner instead.
+
+       Upper-right is the only corner this bed has left: STO/RCL tags ride
+       ::before top-left on digits (which carry no hints at all), and the Fn/Inv
+       LEDs burn ::after top-left. position:relative is load-bearing: an abspos
+       pseudo with no positioned ancestor paints against the VIEWPORT (see
+       #key-bs above for the original crime). :not(.btn-pill) keeps the corner
+       off the Menu key even if a future relabel ever lost its M - the pill's
+       open hoops own BOTH pseudo-slots. */
+    .keypad button[data-kbd] { position: relative; }
+    .keypad button[data-kbd]:not(.btn-pill)::before {
+        content: attr(data-kbd);
+        position: absolute;
+        top: 3px;
+        right: 4px;
+        font-size: 0.8em;          /* rides the key face and its fit factor */
+        line-height: 1;
+        pointer-events: none;
+    }
+    /* The underline mark: a rule under one letter of the label, at the
+       letter's own size and colour. text-decoration never changes layout - no
+       width shift, no baseline shift, fitLabels() cannot be disturbed. */
+    .keypad .kbd-ul {
+        text-decoration: underline;
+        text-decoration-thickness: max(1px, 0.07em);
+        /* Clear the descender. At 0.14em the line crossed the tail of 'g' in
+           'log' (and would cross the p of 'drop'), and descender-through-
+           underline reads as a smudge instead of a mark. The offset now sits
+           past the full descender depth (~0.2em) of this face's font, and the
+           underline only decorates the one span, so every other letter keeps
+           its own baseline. A hair lower than a tight mnemonic underline, and
+           still inside the key: the pad has vertical slack for exactly this. */
+        text-underline-offset: 0.28em;
+    }
+    /* While the menu owns the screen the top-row keys are softkeys and no
+       shortcut fires - every hint steps down until the machine comes back. */
+    html.menu-open .keypad [data-kbd]::before { content: none; }
+    html.menu-open .keypad .kbd-ul { text-decoration: none; }
+
+    .btn-deg-rad {
+        background-color: var(--btn-light);
+        color: white;
+        /* Was a flat 12px, which sat OUTSIDE the proportional scale: neither
+           --key-font nor fitLabels()'s --lbl-fit could touch it (the fitter
+           measured this key, applied a factor, and saw no change), and two words
+           plus their padding in one cell made Deg/Rad the first face to overflow
+           a narrow bed. 0.75 of the key face reproduces today's 12px at the
+           tuned default and scales with everything else from here on. (em would
+           be tidier but resolves against the PARENT's font - the container, not
+           the key face - so it is wrong for a rule that sets font-size itself.) */
+        font-size: calc(var(--key-font, 16px) * 0.75 * var(--lbl-fit, 1));
+        border: 2px solid transparent;
+        /* NOT 'all': the keypad lock forbids height in a transition (see the
+           button rule), and this key's height now comes from the declared
+           formula - with 'all', every --btn-pad change (fitKeys flattening,
+           Model B, a resize) animated the key sliding between row heights.
+           Name what actually changes on this face: the fill and ink when Fn
+           repaints it, matching the 0.2s the mode words below use. */
+        transition: background-color 0.2s ease, color 0.2s ease;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;   /* centred in its cell, from copy 2 */
+    }
+
+    /* Mode text spans */
+    .mode-text {
+        /* em, not px: this key carries TWO words plus their padding in the
+           width of one cell, and a fixed 4px per side stayed 8px total while
+           everything around it scaled - the reason Deg/Rad was the label that
+           overflowed first on a narrow bed. */
+        padding: 0 0.25em;
+        border-radius: 3px;
+        /* Same ban as .btn-deg-rad: the live/dimmed swap is a colour change,
+           and 'all' would ride along anything else (and any height this span
+           ever grew) for free. */
+        transition: color 0.2s ease, background-color 0.2s ease;
+    }
+
+    /* The mode words. This key shows ONE pair at a time - Deg/Rad as it comes,
+       Sci/Eng while Fn holds it swapped (see modeButtons) - and lights whichever
+       word is live, so the face always reports the mode its own press controls.
+       Written one rule per side rather than one per pair, because the two pairs
+       share a visual language deliberately: LEFT word green, RIGHT word blue,
+       partner dimmed. Those are the annunciator row's colours for exactly these
+       modes, so key and lamps agree about what they are saying. */
+    .btn-deg-rad.deg-active .mode-text.deg,
+    .btn-deg-rad.sci-active .mode-text.sci {
+        background-color: var(--led-green); /* the shared mode-ON green */
+        color: white;              /* White text */
+        font-weight: bold;
+    }
+
+    .btn-deg-rad.rad-active .mode-text.rad,
+    .btn-deg-rad.eng-active .mode-text.eng {
+        background-color: #2196f3; /* Blue background */
+        color: white;              /* White text */
+        font-weight: bold;
+    }
+
+    /* The unlit partner of whichever pair is showing. One opacity serves both
+       faces because it reads the same on both backgrounds - white at .6 measures
+       4.1:1 over the pale gray face and 3.6:1 over the Fn purple: dimmer than its
+       lit half either way, never illegible. */
+    .btn-deg-rad.deg-active .mode-text.rad,
+    .btn-deg-rad.sci-active .mode-text.eng,
+    .btn-deg-rad.rad-active .mode-text.deg,
+    .btn-deg-rad.eng-active .mode-text.sci {
+        opacity: 0.6;              /* Dim the inactive option */
+    }
+
+    /* The Fn face stays purple: it IS an Fn face, and hiding that would obscure
+       which modifier is holding it. Naming both classes is not decoration -
+       .btn-deg-rad above sets its own background and comes LATER in this sheet
+       than .btn-fn-a, so at equal specificity order alone would keep the key pale
+       and the alternate function invisible.
+
+       Font size deliberately does NOT step up to the 16px a plain label gets: the
+       two faces of one key must not change size on you, and 'Sci/Eng' is the same
+       width as 'Deg/Rad', so what fits one fits the other. The chips do most of
+       the signalling here anyway - which is why this face can afford to stay at
+       mode-indicator type while a blind one-word 'ENG' could not. */
+    .btn-deg-rad.btn-fn-a {
+        background-color: #6b4c9a;
+        color: white;
+    }
+
+
+
+    .btn-enter { 
+        background-color: var(--btn-orange); 
+        color: black; 
+/*        grid-column: 4 / span 2; */
+	grid-column: span 2;
+        grid-row: span 1;
+        /* The base face, restated through the scale so ENTER grows and shrinks
+           with the bed (the 0.75/0.875 siblings nearby; every ratio anchors to
+           today's pixels at the tuned default). */
+        font-size: calc(var(--key-font, 16px) * var(--lbl-fit, 1));
+    }
+    /* Full-screen toggle + small non-blocking notice */
+    .btn-fs { background-color: #2f6f5e; color: white; }
+    .btn-fs[aria-pressed="true"] { box-shadow: inset 0 0 15px #7fd8c0; }
+
+    /* Installed app mode: full screen is already the browser's own job, so the
+       toggle has nothing to offer - hide it. visibility (not display) keeps the
+       keypad cell occupied so ENTER and the column grid do not shift. */
+    html.app-mode .btn-fs { visibility: hidden; pointer-events: none; }
+
+    #toast {
+        position: fixed;
+        left: 50%;
+        /* Keep notices clear of the gesture bar / curved corners too. */
+        bottom: calc(24px + env(safe-area-inset-bottom, 0px) + env(safe-area-max-inset-bottom, 0px));
+        transform: translateX(-50%);
+        max-width: 90%;
+        background-color: rgba(50,50,50,0.95);
+        color: #fff;
+        padding: 10px 14px;
+        border-radius: 8px;
+        font-size: 14px;
+        text-align: center;
+        opacity: 0;
+        transition: opacity 0.25s;
+        pointer-events: none;
+        z-index: 50;
+    }
+    #toast.show { opacity: 1; }
+
+    /* Install chip: only shown when the browser says the app is installable and
+       it is not already running installed. Sits under the (pointer-events:none)
+       toast layer, inside the top safe area so it never hides behind a cutout. */
+    #installChip {
+        position: fixed;
+        left: 50%;
+        top: calc(8px + env(safe-area-inset-top, 0px));
+        transform: translateX(-50%);
+        display: none;
+        align-items: center;
+        gap: 8px;
+        background-color: #2f6f5e;
+        color: #fff;
+        padding: 8px 10px 8px 14px;
+        border-radius: 999px;
+        font-size: 14px;
+        box-shadow: 0 4px 14px rgba(0,0,0,0.45);
+        z-index: 60;
+    }
+    html.can-install #installChip { display: inline-flex; }
+    /* ...but NOT on the framed desktop tab, where the landing page carries a
+       proper Install button: two install affordances on one screen is one
+       too many, and the CTA is the one that belongs to the page. The chip
+       stays for phone/tablet browser tabs (no landing there) and for the
+       iOS how-to variant. html.desktop never matches installed/phone runs. */
+    html.desktop #installChip { display: none; }
+    #installChip button {
+        padding: 6px 12px;
+        font-size: 14px;
+        border-radius: 999px;
+    }
+    #installChip .install-yes { background-color: #d68c45; color: #1a1a1a; }
+    #installChip .install-no { background-color: transparent; color: #cfcfcf; padding: 6px 8px; }
+
+    /* ==================================================================
+       WINDOW CONTROLS OVERLAY - the desktop PWA's title bar.
+
+       The manifest asks for display_override starting with 'window-
+       controls-overlay'. On a desktop install that supports it (Chromium),
+       the window has no browser frame and no OS title bar: the page owns
+       every pixel, the calculator fills the window edge-to-edge exactly as
+       it does on a phone, and the only chrome left is the native minimise /
+       maximise / close buttons floating over the top-right corner.
+
+       That leaves two jobs for CSS:
+
+         1. A title bar to drag the window by - without one there is nothing
+            left to grab. #wco-titlebar (index.html) is that strip: marked
+            -webkit-app-region: drag, so it moves the window and doubles as
+            the double-click-to-maximise target, with the wordmark on it.
+            The caption buttons stay native; the strip's ::after keeps the
+            drag region out from under them (the inset they occupy is
+            reported by env(titlebar-area-*), which deliberately excludes
+            the button zone).
+
+         2. Room for that strip. --titlebar-h is its height - zero in every
+            other display mode, since env(titlebar-area-height) only has a
+            value under WCO - and it rides along in the calculator's top
+            padding, so the annunciators start BELOW the bar while the rest
+            of the device still bleeds to the window edges.
+
+       html.wco is set by JS (syncFsButton -> wcoActive(): the display-mode
+       media query OR navigator.windowControlsOverlay.visible, re-checked on
+       every geometrychange - the chevron may not move the media query).
+       Outside an ACTIVE overlay nothing here matches and the element stays
+       hidden: expanded header, browser tab, phone - Chrome's title bar or
+       none, never ours stacked on top of one.
+       ================================================================== */
+    :root {
+        /* 0px until a display mode defines it - see below. */
+        --titlebar-h: 0px;
+    }
+    html.wco {
+        --titlebar-h: env(titlebar-area-height, 38px);
+    }
+
+    #wco-titlebar { display: none; }
+    html.wco #wco-titlebar {
+        display: flex;
+        align-items: center;
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: var(--titlebar-h);
+        /* The window's furniture, not the device's: theme-colour grey with
+           a hairline seam under it. Full-bleed background so no sliver of
+           calculator peeks above the caption buttons at the right. */
+        background-color: #2b2b2b;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.5);
+        z-index: 40;             /* over the device, under toast (50) / chip (60) */
+        -webkit-app-region: drag;
+        user-select: none;
+    }
+    html.wco #wco-titlebar::after {
+        /* The caption-button zone: native buttons live here, so this strip
+           is explicitly NOT draggable. Its width is whatever the browser
+           withholds from the titlebar area (window width minus the area's
+           x + width); zero wherever there are no overlay buttons. */
+        content: '';
+        position: absolute;
+        top: 0;
+        right: 0;
+        height: 100%;
+        width: calc(100vw - env(titlebar-area-x, 0px)
+                              - env(titlebar-area-width, 100vw));
+        -webkit-app-region: no-drag;
+    }
+    html.wco #wco-titlebar .wco-label {
+        /* Start past the left window-edge rounding / inset the same env()
+           reports, so the wordmark never hugs the corner. */
+        padding-left: calc(14px + env(titlebar-area-x, 0px));
+        font-size: 12px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: #8f8f8f;
+        white-space: nowrap;
+        overflow: hidden;
+    }
+
+    .btn-spacer {
+        background-color: transparent;
+        border: none;
+        color: transparent;
+        cursor: default;
+        pointer-events: none; /* Prevents click events from being registered */
+        user-select: none;
+        padding: 0;
+        margin: 0;
+    }
+
+    .btn-half {
+        /* The arrows' face is smaller than the base key - that is PAINT only.
+           Height comes from the .keypad button formula like every other key;
+           this rule used to carry its own `padding: 10px 0`, and inside the
+           nested two-up grid div (which stretches to the row) that padding
+           leaked back as content and propped the whole number-pad row up. */
+        font-size: calc(var(--key-font, 16px) * 0.875 * var(--lbl-fit, 1));
+    }
+
+    /* Mobile - Full Height with Safe Areas
+       Two gates, one query: narrow (portrait phones) OR short (a phone turned
+       sideways, a small window). Both figures must stay in step with
+       phoneViewport() in app.js - the JS rule is w < 640 / h < 500, mirrored
+       here as max-width: 639px / max-height: 499px. Drift does not show up as
+       a wrong layout (the class decides that); it shows up as a full-bleed
+       phone losing the env() insets that keep content off its curved corners. */
+    /* Every rule in this block is additionally gated on html.phone / html.wide,
+       which fitToViewport() owns. Two reasons, both measured:
+
+         - A desktop window that happens to be short (a maximised browser under a
+           taskbar, a laptop with the OS font slider up) matches (max-height:
+           620px); ungated it pulls in the full-bleed phone rules AND the
+           two-column .wide layout and overrides the desktop frame - panels at
+           1.27:1 instead of 1.75, ENTER 49px below the fold. html.phone
+           is what says 'this short window is a phone', and in a desktop tab it
+           never is.
+         - Conversely an installed phone can report a CSS width over 450 (Android's
+           Display size slider) and must still fill its screen; html.phone matches
+           with no media query involved at all.
+
+       THE GATE FOR EVERY RULE BELOW IS THE CLASS, NOT A MEDIA QUERY.
+       These rules used to sit INSIDE (max-width: 450px), (max-height: 620px)
+       as well - which handed the INSTALLED DESKTOP app its border back: a
+       1024x768 PWA window matches neither condition, so none of these
+       full-bleed rules applied and the base rounded card showed through,
+       the opposite of 'installed means the app owns the viewport'. The
+       classes already carry every case the query was gating for:
+         * narrow/short browser tab -> html.phone fires (and the query would
+           too, but nothing needs it any more),
+         * installed / fullscreen   -> immersive verdict, fills at ANY size,
+         * wide desktop tab         -> html.desktop; this block cannot match
+           because every rule is gated on .phone/.immersive by selector.
+       The media query survives only where a rule has no class to hang from:
+       the :root --safe-* fallbacks for a windowed tab below. */
+    /* Edge insets, all measured - never guessed:
+       --safe-top / --safe-bottom / --safe-left / --safe-right are the larger of
+         (a) what the browser reports through env(safe-area-inset-*) / 
+             env(safe-area-max-inset-*), and
+         (b) the biggest inset this device/orientation has ever reported to us
+             (--bottom-floor / --side-floor, written by JS; --top-floor is
+              recorded but intentionally not applied at the top in app mode).
+       On a Pixel 9 in fullscreen, (a) is what Chrome itself reports once
+       viewport-fit=cover lets it draw under the camera cutout and the curved
+       corners, so the keypad can never be pushed into them. (b) covers engines
+       that report an inset and then drop it back to 0 while still drawing
+       underneath (see Chromium's display_cutout / edge-to-edge docs). */
+    /* Windowed mode: the browser keeps its own bars outside our viewport, so
+       only what it reports matters (usually all zeros on Android). */
+        /* Windowed-tab fallback only, so still a media query: these
+           --safe-* definitions are what a browser tab that never gets
+           .immersive falls back on. Installed/fullscreen runs take the
+           html.immersive / html.api-fs overrides below. */
+        /* Thresholds mirror phoneViewport() in app.js - a window is full-bleed
+           below 640 wide or below 500 tall, and only those windows want the
+           env() insets a browser tab reports. (These used to read 450/620, the
+           old JS rule; drift here would strip safe-area padding from a phone
+           whose display size is set small.) */
+        @media (max-width: 639px), (max-height: 499px) {
+            :root {
+                --safe-top:    env(safe-area-inset-top, 0px);
+                --safe-bottom: max(env(safe-area-inset-bottom, 0px),
+                                   env(safe-area-max-inset-bottom, 0px));
+                --safe-left:   max(env(safe-area-inset-left, 0px),
+                                   env(safe-area-max-inset-left, 0px));
+                --safe-right:  max(env(safe-area-inset-right, 0px),
+                                   env(safe-area-max-inset-right, 0px));
+            }
+        }
+
+    /* Full screen / installed app: we may now be drawn under the cutout and
+       the curved corners, so add the largest inset this orientation has ever
+       reported (--*-floor, written by JS). Scoping it to .immersive matters:
+       otherwise a value learned in full screen would keep padding the page
+       after exiting, where nothing overlaps. */
+    html.immersive {
+        /* TOP: no guard by default. Measured on a Pixel 9 in app mode: the
+           viewport already starts *below* the status bar (Chrome paints that
+           band itself with our theme-color), yet env(safe-area-inset-top) /
+           the cutout inset is still reported non-zero - padding for it would
+           just double-count an area we are never drawn under - which shows
+           up as a blank strip above the display. The bottom and side insets *are*
+           honoured below, because there the page really is drawn underneath.
+           If some device ever does draw our content under its status bar /
+           cutout, set --min-top-guard to the needed height (long-press the
+           display: the readout shows what is reported). */
+        --min-top-guard: 0px;
+        --safe-top:    var(--min-top-guard);
+        --safe-bottom: max(env(safe-area-inset-bottom, 0px),
+                           env(safe-area-max-inset-bottom, 0px),
+                           var(--bottom-floor, 0px));
+        --safe-left:   max(env(safe-area-inset-left, 0px),
+                           env(safe-area-max-inset-left, 0px),
+                           var(--side-floor, 0px));
+        --safe-right:  max(env(safe-area-inset-right, 0px),
+                           env(safe-area-max-inset-right, 0px),
+                           var(--side-floor, 0px));
+    }
+
+    /* Fullscreen API active (the web view's Full button) - a DIFFERENT
+       situation from installed standalone: here Chrome really does extend the
+       viewport under the status bar and the camera cutout, because our
+       viewport-fit=cover maps to Android's SHORT_EDGES cutout mode while
+       fullscreen (see Chromium docs/ui/android/display_cutout.md). So:
+         TOP    guard ON - take the inset live from env() (Android delivers it
+                          once we draw under the cutout) and fall back on the
+                          recorded --top-floor, since Chromium zeroes env()
+                          briefly when the active frame switches.
+         BOTTOM live insets only, no floors: the gesture bar is hidden in this
+                          mode, so a bottom inset remembered from windowed /
+                          standalone would push the keys too far up.
+       Installed app mode never matches .api-fs, so it keeps the behaviour
+       that works today. */
+    html.api-fs {
+        --safe-top:    max(env(safe-area-inset-top, 0px), var(--top-floor, 0px),
+                           var(--min-top-guard, 0px));
+        --safe-bottom: max(env(safe-area-inset-bottom, 0px),
+                           env(safe-area-max-inset-bottom, 0px));
+        --safe-left:   max(env(safe-area-inset-left, 0px),
+                           env(safe-area-max-inset-left, 0px));
+        --safe-right:  max(env(safe-area-inset-right, 0px),
+                           env(safe-area-max-inset-right, 0px));
+    }
+
+    html.phone body {
+        /* Exact fit and no scrolling at all - full screen is a deliberate
+           action now (the Full button / installed-app display mode), so the
+           page never needs to be scrollable to reach anything, and nothing
+           hangs below the bottom of the screen. */
+        min-height: var(--app-height, 100dvh);
+        overflow: hidden;
+        overscroll-behavior: none;
+    }
+
+    /* Only for viewports too short for even the smallest keys (e.g. some
+       landscape phones): better scrollable than unreachable. fitKeys() puts
+       this class on <html> as a last resort; normal phones never get it. */
+    html.phone.needs-scroll body {
+        overflow-y: auto;
+    }
+    html.phone.needs-scroll .calculator {
+        height: auto;
+        min-height: var(--app-height, 100dvh);
+    }
+
+    html.phone .calculator {
+        /* Full-bleed: the safe-area insets are padding now, not margins. */
+        width: 100%;
+        max-width: none;
+        border-radius: 0;
+        box-shadow: none;
+        /* Fill exactly the height the browser leaves visible. Padding is inside
+           that height (border-box), so the guards below shrink the keys instead
+           of pushing content off screen. */
+        height: var(--app-height, 100dvh);
+        /* --titlebar-h: the WCO title bar's height (0 outside a desktop
+           window-controls-overlay install). The bar is fixed over the top
+           of the viewport - it costs no layout height of its own - so this
+           padding is what keeps the glass clear of it. */
+        padding: calc(5px + var(--safe-top) + var(--titlebar-h))
+                 calc(4px + var(--safe-right))
+                 calc(6px + var(--safe-bottom))
+                 calc(4px + var(--safe-left));
+        margin: 0;
+    }
+
+    html.phone .screen-container {
+        /* Padding is JS's now (proportional, and it absorbs the row remainder). */
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        /* The glass never yields height on a phone: it is locked to width/ratio,
+           so a short viewport flattens KEYS instead. Letting this grow is
+           the give-back loop that pins row pitch on every device. */
+        flex: 0 0 auto;
+    }
+
+    html.phone .stack-display {
+        /* Same exact-tiled height as everywhere - see the base rule. No flex, no
+           min-height: a window that could stretch was a window whose rows could
+           not tile it. */
+        font-size: var(--lcd-font, 20px);
+        line-height: var(--lcd-line-h, 24px);
+    }
+
+
+    html.phone .input-line {
+        /* Nothing here is mode-specific: the entry box and its type both
+           come from lcdLayout() as fractions of the panel - one continuous
+           layout across phone and desktop. */
+        font-size: var(--lcd-entry-font, 25px);
+    }
+
+    html.phone .keypad {
+        /* Bottom cut-off is handled by .calculator's padding above, so the
+           keypad itself needs no inset of its own. */
+        padding-bottom: 0;
+        /* The floor tracks the gutter: at the default it is exactly the old
+           26px, and at display densities where the gutter scales, a squashed
+           pad scales with it instead of stranding 6px slivers. */
+        --key-row-floor: calc(26px + (var(--key-gutter, 6px) - 6px) * 3.33);
+        /* THE STRETCH BED. Full-bleed has one fixed thing - the glass, locked
+           to width/ratio - and one flexible thing: whatever height is left
+           between it and the window bottom belongs to the keypad, and the
+           nine rows divide THAT, evenly. So the tracks are 1fr, not the
+           declared formula height: every row is the same size at every
+           window height (uniform on-center spacing, vertically AND
+           horizontally - the 6px gap never changes), and the buttons GROW
+           into their tracks on a tall window instead of leaving the slack as
+           dead air between short keys. The formula's original job - no key's
+           CONTENT may size a track - is preserved by construction: minmax()
+           with a fixed floor, not auto, so a 26px operator face or a
+           fallback font can never lift a row; and the buttons stretch to
+           fill, so their relative sizes are identical no matter what they
+           say. The 26px floor is the smallest key the old pad-floor produced
+           (2 x KEY_MIN_PAD + 16): a window too short for nine readable rows
+           overflows the bed, fitKeys() sees the deficit and lets the page
+           scroll rather than squash keys into slivers. */
+        grid-template-rows: repeat(9, minmax(var(--key-row-floor, 26px), 1fr));
+    }
+
+    /* Stretched tracks, stretched keys: the declared height formula steps
+       aside (it stays the desktop card's lock) and every button - and the
+       nested two-up arrow grid, whose own row must fill too - stretches to
+       its track. */
+    html.phone .keypad button { height: auto; }
+    html.phone .keys-num > div { grid-auto-rows: minmax(0, 1fr); }
+
+    /* ---------------------------------------------------------------
+       WIDE / LANDSCAPE: two columns instead of one tall one.
+       A phone on its side is ~2.3x wider than it is tall, so nine rows of
+       keys only fit by being crushed. Instead the screen splits the way a
+       wide hardware calculator is:
+
+         +--------------------------+-----------------------+
+         |  stack history           |  7   8   9   ÷  <- -> |
+         |  input line              |  4   5   6   ×   Inv  |
+         +                          +  1   2   3   −   Fn   |
+         |                          +  0   .  ⌫    +   ±    |
+         +--------------------------+ STO       ENTER       |
+         | Dup Over Swap Roll↓ Drop |                       |
+         | C Menu Edit xʸ %         |                       |
+         | sin cos tan ln log       |                       |
+         | √x 1/x π EE Deg/Rad      |                       |
+         +--------------------------+-----------------------+
+
+       The display keeps the top of the left column, the four scientific /
+       stack rows (portrait rows 1-4) sit under it, and the number pad
+       (portrait rows 5-9) takes the whole right column. Nothing scrolls: fitKeys() still
+       arbitrates the slack between the history window and the key height.
+       --------------------------------------------------------------- */
+    /* The two-column landscape bed - a PHONE layout. Desktop web view never
+       sets .wide (its narrow tier is a side-by-side landing page); installed
+       phones and phone browser tabs are the only users of these rules. */
+    html.wide .calculator {
+        display: grid;
+        /* Two equal halves; minmax(0,..) so a long number in the display can
+           never push one half wider than the other. */
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        /* Row 1 = display (takes all the leftover height), row 2 = the four
+           function rows at their natural key height. The number pad spans
+           both and is stretched instead (see .keys-num). */
+        /* Row 1 is CONTENT-sized, i.e. exactly the glass at its ratio, and row 2
+           takes what is left. As 'minmax(0,1fr) auto' the display row
+           swallows every leftover pixel, so a ratio-locked panel either
+           fights its own track or floats half-way down the column with dead
+           air under it (measured: a 313px glass 130px tall above an empty
+           band). The slack goes to the function block instead - in landscape
+           those keys simply get
+           taller, which is the better place for height a phone cannot spend on
+           history anyway. */
+        grid-template-rows: auto minmax(0, 1fr);
+        gap: var(--key-gutter, 6px);
+    }
+
+    html.wide .screen-container {
+        grid-column: 1;
+        grid-row: 1;
+
+        margin-bottom: 0;      /* spacing is the grid gap's job here */
+        /* Its flexible row can be squeezed to very little on a short screen;
+           clip instead of letting the history lines paint over the keys. */
+        overflow: hidden;
+    }
+
+    /* Swap which wrapper is invisible. */
+    html.wide .keypad { display: contents; }
+
+    /* touch-action does NOT inherit, and a display:contents element has no box
+       to carry it - so the moment .keypad dissolves into its parent grid, the
+       `touch-action: none` declared on it stops taking part in hit-testing for
+       the keys. Chrome then runs its full tap gesture over them (pan/zoom and
+       its own compatibility click) while the app is still synthesising one from
+       pointerup, and every key lands twice - the landscape-only double-enter.
+       Re-declare it on the two wrappers that DO have boxes in this layout. */
+    html.wide .keys-fn,
+    html.wide .keys-num { touch-action: none; }
+
+    html.wide .keys-fn {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        /* Four rows share whatever height the glass did not take. 'end'
+           alignment parks them at the bottom and leaves the slack as dead
+           air above; 1fr tracks hand it to the keys instead. */
+        grid-template-rows: repeat(4, minmax(0, 1fr));
+        gap: var(--key-gutter, 6px);
+        grid-column: 1;
+        grid-row: 2;
+    }
+
+    /* The <- / -> pair lives in a nested two-up grid (see Row 5). Its own
+       markup sets the columns inline; this lets it fill the tall cell too,
+       so the pair is as high as the digit keys beside it. */
+    html.wide .keys-num > div {
+        grid-auto-rows: 1fr;
+    }
+
+    /* The wide bed's 1fr tracks own the row heights (five equal rows filling
+       the full right column), and the keys stretch to fill them - so the
+       declared portrait height formula steps aside here. The formula's job
+       (no key may lift its row via its label) is already done by line-height:1
+       and the neutralised <sub>; what remains in wide is pure track sizing. */
+    html.wide .keypad button { height: auto; }
+
+    html.wide .keys-num {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        /* Five equal rows filling the full height of the right half: the
+           digits are the keys you press most, so they get the tall cells.
+           Plain 1fr (not minmax(0,1fr)) on purpose - an fr track keeps its
+           automatic minimum, i.e. it can never squash a key below its own
+           text; if the viewport really is too short, the grid overflows and
+           fitKeys() sees that and flattens --btn-pad instead. */
+        grid-template-rows: repeat(5, 1fr);
+        gap: var(--key-gutter, 6px);
+        grid-column: 2;
+        grid-row: 1 / span 2;
+    }
+
+    /* ==================================================================
+       DESKTOP - A DEVICE ON A DESK, FIXED SIZE.
+
+       These rules come AFTER the mobile block above on purpose. html.desktop is
+       JS saying "this is not a phone" (isPhoneMode()), and it has to beat the
+       mobile rules rather than race them; order settles that with no !important
+       and no specificity arms race.
+
+       The card is ONE device at ONE size: CARD_IDEAL_W wide, height derived from
+       the idealized 1:2 shape (both constants live in app.js; --frame-w/--frame-h
+       are written by desktopFit()). It does not reshape with the window - a
+       smaller window scales the whole device uniformly via --dev-zoom, which is
+       what keeps every proportion exactly as designed. The chosen LCD shape
+       stays exact at its own ratio; the height difference flows into key spacing
+       (--btn-pad, Model B in app.js), so glass, keys and card size never argue.
+
+       The framed desktop tab also doubles as the project's landing page - see
+       THE LANDING PAGE at the foot of this file for the two width tiers that
+       surround the card there. None of it reaches the installed
+       app or a phone: those never carry html.desktop.
+       ================================================================== */
+    html.desktop body {
+        /* A desk, not a document: centred, and never overflowing SIDEWAYS for a
+           key to hide behind. Vertically the page MAY scroll - the landing prose
+           is longer than most windows, and it now scrolls the PAGE rather than
+           its own column (see THE LANDING PAGE below). When everything fits
+           there is nothing to scroll and no bar appears, so the common case is
+           still the picture of a device sitting on a desk. */
+        align-items: center;
+        overflow-x: hidden;
+        overflow-y: auto;
+        min-height: 100vh;
+    }
+    /* ...unless the window is genuinely too short for even the smallest device.
+       desktopFit() scales the whole card down first (uniform --dev-zoom) and
+       only gives up at DEVICE_ZOOM_MIN; when it does, the last resort must be a
+       SCROLL and never a clipped ENTER row - 95px of keypad below the fold at
+       900x700 is what not having one measures. In practice the (h < 500) phone
+       rule catches windows this short before the zoom floor is ever reached.
+       This rule has to live with the other desktop rules: html.desktop is never
+       html.phone, so gating the only needs-scroll rule on .phone would leave
+       the desktop overflow unreachable.
+       (overflow-y below is now also what html.desktop body already does - kept
+       so this rule still reads as 'and then we scroll', and stays correct if
+       the base ever goes back to hidden. What needs-scroll adds is the top
+       alignment.) */
+    html.desktop.needs-scroll body {
+        overflow-y: auto;
+        align-items: flex-start;   /* centring a box taller than the window would
+                                      push its TOP out of reach as well */
+    }
+    /* DEVICE ZOOM - the answer to "never leave a key stranded".
+       The frame's width has a floor (below FRAME_MIN_W nine rows of labels stop
+       fitting) and the keys are a fixed height, so past that point the device
+       simply cannot get any SHORTER by rearranging itself. Zoom is the honest
+       answer: it scales glass and keys by ONE factor, which is exactly "keep the
+       proportions" - the same thing Android's Display size slider does to CSS
+       pixels, and what a photo of the device does when you shrink it. fitKeys()
+       solves for the largest value that fits the window; below DEVICE_ZOOM_MIN the
+       last resort is still a scroll, never a clipped ENTER row.
+
+       Measurement note this depends on: with zoom active, getBoundingClientRect()
+       reports the VISUAL (scaled) box while offsetWidth/offsetHeight report the
+       LOGICAL one. Anything testing the device against the WINDOW wants visual;
+       anything feeding the ratio arithmetic wants logical, so that zooming changes
+       apparent size but never the proportions. Mixing the two in one subtraction
+       would make chrome read at half its real height. */
+    html.desktop .calculator {
+        zoom: var(--dev-zoom, 1);
+        /* The fixed card: width is THE tunable (CARD_IDEAL_W), height is the
+           declared 1:2 - both written by desktopFit() as vars so JS stays the
+           single source and CSS just draws the box. desktopFit measures what
+           the content actually needs and either flows it into --btn-pad or,
+           at its spacing floor, lifts --frame-h back to auto rather than clip
+           a key row. */
+        width: var(--frame-w, 350px);
+        height: var(--frame-h, 700px);
+        max-width: calc(100vw - 24px);
+    }
+    html.desktop .keypad {
+        flex-grow: 0;   /* the device is its natural size; there is nothing to stretch */
+    }
+
+    /* ==================================================================
+       THE LANDING PAGE - desktop web view only (html.desktop).
+
+       The github.io tab is three things at once: live demo, install page,
+       and the project's ONLY landing page. Two WIDTH TIERS, no reflow:
+
+         640-879px   compact side-by-side: card left, copy right, tight gap
+         >= 880px    full hero: same arrangement with room to breathe
+
+       Both keep the card and the copy on screen together - nothing stacks and
+       the calculator never lies on its side. The old narrow tier (hero above a
+       landscape card, copy scrolling below) is retired: at 640px there is
+       honestly room for a 350px card plus a readable column (350 + 16 gap +
+       170 min copy + 24 padding = 560), so the cramped stacked arrangement was
+       solving a problem the 640 phone threshold already removed. Below 640 wide
+       there IS no desktop view - that viewport is phone mode (see phoneViewport
+       in app.js).
+
+       BECAUSE THE TIERS ARE PURE CSS, JS decides nothing about them and the
+       breakpoint cannot drift from a class name.
+
+       SCROLLING - the page's, not the column's. An earlier design capped the
+       copy column to the viewport height and gave it overflow-y:auto, which put
+       a second scroll container beside the device: two bars (the column's own,
+       plus a horizontal one whenever the CTA row's min-content beat the narrow
+       tier), a scrollbar in the middle of the page, and prose that scrolled
+       independently of everything on screen. It is gone. The column is now as
+       tall as its prose, the PAGE scrolls when that prose is taller than the
+       window, and .calculator sticks near the top so the device stays in view
+       while the words move past it. With nothing to scroll, sticky is inert and
+       centring looks exactly as it always did.
+
+       The one thing CSS cannot know is WHETHER there is anything to scroll -
+       that depends on how long the prose is, not on the viewport - so app.js
+       sets html.landing-tall when the column overflows, and only then does the
+       row stop centring: centring a box taller than the window pushes its TOP
+       out of reach, where no amount of scrolling can fetch it back.
+
+       html.desktop never matches on phones, installed PWAs or fullscreen,
+       so none of this can leak into the app itself; #landing's base rule
+       hides the whole thing everywhere else. Prose is injected from the
+       Menu's own @about chapter (buildLanding in app.js) - one copy, two
+       renderings.
+       ================================================================== */
+    #hero, #landing { display: none; }
+
+    /* COMPACT TIER (640-879px): the same two columns, tightened. */
+    html.desktop body {
+        display: grid;
+        grid-template-columns: auto minmax(170px, 320px);
+        justify-content: center;
+        align-items: center;
+        column-gap: 16px;
+        padding: 12px;
+    }
+    /* The device, pinned. Sticky costs nothing when the page cannot scroll and
+       keeps the calculator on screen while a long About column moves past it -
+       which is the whole point of putting them side by side. `top` matches the
+       body padding so it stops flush with the edge it would have had anyway.
+       NOTE: this element also carries zoom (see --dev-zoom above); sticky is
+       measured in the PARENT's coordinates, so the offset needs no correction. */
+    html.desktop .calculator {
+        grid-column: 1;
+        grid-row: 1;
+        position: sticky;
+        top: 12px;
+    }
+    html.desktop #landing {
+        display: block;
+        grid-column: 2;
+        grid-row: 1;
+        /* min-width:0 because a grid item's default is min-content: without it a
+           wide child (the CTA row) would widen the TRACK instead of wrapping. */
+        min-width: 0;
+    }
+    /* Long prose: stop centring, so both columns start at the top and what does
+       not fit is reached by scrolling the page down. Centring a box taller than
+       the window would push its TOP edge into the region no scrollbar reaches.
+       The card needs two lines for this because .calculator carries margin:auto
+       (its centring mechanism on every other surface), and an auto margin
+       absorbs the free space BEFORE align-items is consulted - so overriding
+       the row's alignment moves the prose but not the device. margin-top:0
+       releases only the vertical slack; the horizontal auto margins stay. */
+    html.desktop.landing-tall body { align-items: start; }
+    html.desktop.landing-tall .calculator { margin-top: 0; }
+    /* Same story for the note that fills the card's cell while the device is in
+       a pop-out window: it centres itself (see #popped-note), and centring
+       against a prose column taller than the window parks it below the fold -
+       measured at top 654 in an 800x700 window, its own 149px box cut off. At
+       the top of the row it is where the calculator just was. */
+    html.desktop.landing-tall #popped-note { align-self: start; }
+
+    /* FULL TIER (>= 880px): room for a real measure of prose beside the card. */
+    @media (min-width: 880px) {
+        html.desktop body {
+            grid-template-columns: auto minmax(300px, 460px);
+            column-gap: 56px;
+            padding: 16px;
+        }
+        html.desktop .calculator { top: 16px; }   /* tracks the wider padding */
+    }
+
+    /* Chrome shared by both tiers. Palette is the app's own: LCD-grey
+       wordmark, warm Enter-orange CTA, copy in stack-text grey. */
+    #hero {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        margin-bottom: 4px;
+    }
+    #hero img {
+        width: 54px; height: 54px;
+        border-radius: 12px;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    }
+    #hero h1 {
+        margin: 0;
+        font-size: 27px;
+        letter-spacing: 0.05em;
+        color: #e8e8e8;
+    }
+    .hero-tag {
+        margin: 3px 0 0;
+        font-size: 13.5px;
+        color: #9a9a9a;
+    }
+    #landing-copy p {
+        margin: 0 0 12px;
+        font-size: 14.5px;
+        line-height: 1.6;
+        color: #cfcfcf;
+    }
+    #landing-copy .menu-h {
+        margin: 18px 0 8px;
+        font-weight: bold;
+        color: #e8e8e8;
+    }
+    /* Doc links the injected @about prose carries (fraction view...) reuse the
+       Menu's own link class - they open the Menu reader, same as in help. */
+    /* The CTA rows wrap. Two pill buttons plus their caption have a min-content
+       width around 360px, which the compact tier's column (170-320px) cannot
+       hold: unwrapped it forced this column wider than its track and produced a
+       horizontal scrollbar in the middle of the page. Wrapping is what the row
+       wants to do anyway when there is no room beside the button. */
+    .landing-cta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 14px;
+        margin-top: 20px;
+    }
+    .landing-cta button {
+        font: inherit;
+        font-weight: bold;
+        color: #1a1a1a;
+        background: #d68c45;
+        border: none;
+        border-radius: 999px;
+        padding: 10px 22px;
+        cursor: pointer;
+    }
+    .landing-cta button:hover { filter: brightness(1.08); }
+    .landing-cta span { font-size: 13px; color: #8f8f8f; }
+    /* The pop-out row's helper line wraps under the buttons at the narrow tier,
+       so it needs air of its own before the prose starts. Install is the last
+       block on the page and wants none. */
+    #popout-cta { margin-bottom: 12px; }
+    #install-cta { margin-bottom: 0; }
+
+    /* Pop-out controls. Progressive enhancement in the literal sense: the row
+       is display:none until syncPopoutUI() puts html.can-pip on the tab, so a
+       browser without documentPictureInPicture does not show a button that
+       cannot work - it just keeps the Install CTA as its route to an app
+       window. While a pop-out is open the shape buttons step aside for Close
+       (the device itself is not here to click). */
+    #popout-cta { display: none; }
+    html.can-pip #popout-cta { display: flex; }
+    html.pip-open #popout-cta .pip-close { display: inline-block; }
+    #popout-cta .pip-close { display: none; }
+    /* Secondary to Install, which stays the primary action. */
+    html.can-pip #popout-cta button {
+        background: transparent;
+        color: #d68c45;
+        border: 1px solid #d68c45;
+    }
+    html.can-pip #popout-cta button:hover { background: rgba(214, 140, 69, 0.12); }
+
+    /* The hole the device left behind, in the grid cell it occupied. */
+    html.popped-out #popped-note {
+        display: block;
+        grid-column: 1;
+        grid-row: 1;
+        width: 350px;
+        align-self: center;
+        margin: 0;
+        padding: 40px 24px;
+        border: 1px dashed #4a4a4a;
+        border-radius: 16px;
+        text-align: center;
+        font-size: 14px;
+        line-height: 1.6;
+        color: #9a9a9a;
+    }
+
+    /* The pop-out window's own document. It carries the same stylesheet and
+       gets .phone/.immersive on its root like any other full-bleed surface, so
+       almost everything below is already right; what it needs stated is that
+       the page-level framing (desk background, centring) belongs to the tab,
+       not to a window that IS the device. */
+    .pip-body { margin: 0; background: var(--app-backdrop, #121212); }
