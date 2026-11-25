@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <!-- Pinch is disabled browser-wide (the app owns its own layout). Our own
+         pinch handler on the LCD adjusts font/line-count instead. touch-action:
+         none on .screen-container and .keypad reinforces this per-surface so a
+         stray two-finger gesture never reaches the browser zoom. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#2b2b2b">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+
+    <!-- Installable web app: this file + manifest.webmanifest + sw.js + icons/.
+         Must be served over https (or http://localhost) - a manifest and service
+         worker are ignored on file:// . All display modes feed isImmersive(). -->
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="mobile-web-app-capable" content="yes">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+    <title>PocketRPN - RPN Scientific Calculator</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<div id="installChip">
+    <span>Install this calculator?</span>
+    <button class="install-yes" onclick="installApp()">Install</button>
+    <button class="install-no" aria-label="Dismiss" onclick="dismissInstallChip()">&times;</button>
+</div>
+
+<div class="calculator">
+    <div class="screen-container">
+        <!-- Annunciator strip: hardware-style lamps in the top of the LCD.
+             Indicators only - no tap-to-toggle: half of every lamp pair is
+             invisible when unlit, so half the taps would hit nothing, and
+             --ann-h makes the target far too small for a thumb.
+             ERR flashes on any refusal. Heights come from --ann-h, subtracted from the stack
+             window so the panel never grows - the strip takes its pixels FROM
+             the stack rows, exactly like a real display's bezel printing. -->
+        <div class="annunciators" aria-hidden="true">
+            <span class="lamp" id="ann-deg">DEG</span>
+            <span class="lamp" id="ann-rad">RAD</span>
+            <span class="lamp" id="ann-sci">SCI</span>
+            <span class="lamp" id="ann-eng">ENG</span>
+            <!-- Fraction view: ONE lamp whose text names the mode (DEC/FRA/
+                 MIX), not a trio with one lit. The pair convention exists for
+                 lamps that cannot speak; this one can, and three more slots
+                 would push the strip past a narrow phone's width. Always lit,
+                 so 'nothing' is still never the mode's display state. Placed
+                 after ENG - far from DEG, which DEC must not echo. -->
+            <span class="lamp mode on" id="ann-view">DEC</span>
+            <span class="lamp err" id="ann-err">ERR</span>
+            <span class="lamp cpy" id="ann-cpy">CPY</span>
+            <span class="lamp full" id="ann-full">FULL</span>
+        </div>
+        <!-- Stack History -->
+        <div id="stack" class="stack-display"></div>
+        <!-- Welcome card: the first-run slip, engraved on the glass rather
+             than floated over it. A sibling of #stack (never inside it - the
+             stack's innerHTML belongs to updateDisplay) positioned exactly
+             over the stack window, and inert: pointer-events:none, because
+             all input on this machine arrives through keys. Any key clears
+             it while doing its own job; it fades on a timer otherwise. See
+             #welcome-card in the stylesheet and showWelcomeCard() in the
+             script for the armed/showing state rules. -->
+        <div id="welcome-card" role="status" hidden>
+            <div class="wc-title">PocketRPN</div>
+            <div class="wc-body">Press Menu for help.</div>
+        </div>
+        <!-- Current Input. The outer div is the fixed-height LCD strip; inside,
+             #entry-view is a horizontal window (JS scrolls it so
+             the cursor is never off-screen, and it can be dragged), #entry-text
+             is the whole number, and the two .ovf chips are drawn over an edge
+             only when text actually continues that way. -->
+        <div id="input-line" class="input-line">
+            <!-- Copy rail (see .copy-rail): this box is the entry line's half of
+                 the left-hand column, directly under the stack's level labels,
+                 and does the same job - copy the FULL stored value. It wears
+                 the label '>>' for the same reason the rows wear X:/Y:/Z:/0: -
+                 The glyph is deliberately not a letter: 'e:' would sit one row
+                 under the SCI exponents it prints ('...e+19') and 'E:' collides
+                 with ENG's 'E+23' - two angle brackets read as 'input goes
+                 here' in every notation and belong to none. It IS that row's
+                 label; copying in full is its extra, unlabeled
+                 duty, identical to tapping a level number in the stack. A
+                 button so it is reachable by keyboard and screen reader; its own
+                 pointer handler owns its press, so it never enters the pan/tap
+                 state machine at all. Press it (or Ctrl-C) to copy; holding does
+                 the same thing once, not twice - click is the action. -->
+            <button type="button" id="entry-copy" class="copy-rail"
+                    aria-label="Copy the whole number in the edit line">&gt;&gt;</button>
+            <div id="entry-view" class="entry-view"><span id="entry-text"></span></div>
+            <span id="ovf-left" class="ovf ovf-left">&#8230;</span>
+            <span id="ovf-right" class="ovf ovf-right">&#8230;</span>
+        </div>
+        <!-- Menu surface: hidden until menu mode; content rebuilt by JS. -->
+        <div id="menu" class="menu-display"></div>
+    </div>
+    <div class="keypad">
+      <!-- Two key groups: the scientific/stack block (rows 1-4) and the number
+           pad (rows 5-9). In every layout except the wide one they are
+           display:contents, i.e. invisible to layout, so the whole bed flows
+           into the single 5-column grid. Only the wide
+           (landscape) rules give them a box of their own, which is what lets the
+           two halves sit side by side without touching this markup. -->
+      <div class="keys keys-fn">
+        <!-- Row 1: Stack-move family. The five movers sit in display
+             order (push up / pull down): dup/over pick items UP onto the stack,
+             drop/nip push them DOWN off it. Inv/Fn extend each key: dup<->drop,
+             nip/tuck, and n-variants (n pick, n drop) consume their operand from
+             the stack first, then act on what remains. -->
+        <button class="btn-func" data-func="dup" onclick="handleDup()">dup</button>
+        <button class="btn-func" data-func="over" onclick="handleOver()">over</button>
+        <button class="btn-func" data-func="swap" onclick="handleSwap()">swap</button>
+        <button class="btn-func" data-func="roll" onclick="handleRollDown()">roll&#8595;</button>
+        <button class="btn-func" data-func="drop" onclick="handleDrop()">drop</button>
+        <!-- Row 2: the clear key, STO, edit, then xʸ and %.
+             C and AC are ONE key: C is the face, AC is what Fn turns it into -
+             the same inverse-pair arrangement Edit/Lst X and STO/RCL use. Clear
+             this line / clear everything: one idea at two strengths, so pressing
+             Fn on a key that says C and getting AC teaches the modifier rather
+             than hiding behind it.
+             The word is linen (.btn-clear) - pale kin to AC's gold - on an
+             otherwise ordinary gray face; under Fn the tint machinery repaints
+             it purple like every other alternate face, so the colour change
+             itself announces the shift. -->
+        <button class="btn-func btn-clear" data-func="clear" onclick="handleClear()">C</button>
+        <!-- STO/RCL share one key the way inverse pairs do here: Inv turns a
+             store into a recall, and arming either makes the digit keys the
+             register pick (see armSto). -->
+        <button class="btn-func" data-func="sto" onclick="handleSto()">STO</button>
+        <!-- Edit and Lst X share a key: both move something INTO the edit window. -->
+        <button class="btn-func" data-func="edit" onclick="handleEdit()">Edit</button>
+        <!-- xʸ is power (x to the y); Inv makes it ˣ√y (the x'th root of y),
+             Fn makes it log<sub>y</sub>(x) (log of x to the base y). The three faces solve
+             the three unknowns of b^e = r; operands are entered in spoken
+             order, and Lst X + Swap + the next key in the pow->root->log cycle
+             reverses any of them.
+             % divides by 100, Inv-% multiplies back by 100, and Fn-% is the HP
+             percent-change between two values. -->
+        <button class="btn-func" data-func="pow" onclick="handleOp('^')">x&#696;</button>
+        <button class="btn-func" data-func="pct" onclick="handlePercent()">%</button>
+
+        <!-- Row 3 -->
+        <button class="btn-func" data-func="sin" onclick="calcFunc('sin')">sin</button>
+        <button class="btn-func" data-func="cos" onclick="calcFunc('cos')">cos</button>
+        <button class="btn-func" data-func="tan" onclick="calcFunc('tan')">tan</button>
+        <button class="btn-func" data-func="ln" onclick="calcFunc('ln')">ln</button>
+        <button class="btn-func" data-func="log" onclick="calcFunc('log')">log</button>
+
+        <!-- Row 4: roots, the constant key, the exponent key (EE becomes EE−
+             under Inv) and Menu. There is no 'e' key: Euler's number is a
+             constant like every other one - all of them, e included at full
+             working precision, live in Menu > Constants - so it does not
+             warrant a cell of its own. -->
+        <button class="btn-func" data-func="sqrt" onclick="calcFunc('sqrt')">√x</button>
+        <button class="btn-func" data-func="recip" onclick="calcFunc('inv')">1/x</button>
+        <button class="btn-num" onclick="insertConst(piText())">π</button>
+        <button class="btn-num" data-func="EE" onclick="handleExponent(false)">EE</button>
+        <!-- Menu: the top-level entrance, at the end of the scientific block.
+             A plain key with no Inv/Fn faces needs no table entry, so
+             updateButtonStates() never touches it; while the menu is open the
+             html.menu-open rule dims it inert with every other non-soft key.
+             The brackets (.btn-pill) are its only emphasis: C carries colour
+             instead - two emphases on one key read as shouting - and open
+             hoops separate Menu from the gray keys without competing with
+             ENTER. -->
+        <button class="btn-func btn-pill" data-func="menu" onclick="openMenu()">Menu</button>
+
+
+      </div><!-- /.keys-fn -->
+      <div class="keys keys-num">
+        <!-- Row 5 -->
+        <button class="btn-num" data-reg="7" onclick="appendNum('7')">7</button>
+        <button class="btn-num" data-reg="8" onclick="appendNum('8')">8</button>
+        <button class="btn-num" data-reg="9" onclick="appendNum('9')">9</button>
+        <button class="btn-op" onclick="handleOp('/')">÷</button>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+            <button class="btn-func btn-half" data-func="curL" onclick="cursorKey(-1)">←</button>
+            <button class="btn-func btn-half" data-func="curR" onclick="cursorKey(1)">→</button>
+        </div>
+
+        <!-- Row 6 -->
+        <button class="btn-num" data-reg="4" onclick="appendNum('4')">4</button>
+        <button class="btn-num" data-reg="5" onclick="appendNum('5')">5</button>
+        <button class="btn-num" data-reg="6" onclick="appendNum('6')">6</button>
+        <button class="btn-op" onclick="handleOp('*')">×</button>
+	<button class="btn-inv" onclick="toggleInv()">Inv</button>
+
+        <!-- Row 7 -->
+        <button class="btn-num" data-reg="1" onclick="appendNum('1')">1</button>
+        <button class="btn-num" data-reg="2" onclick="appendNum('2')">2</button>
+        <button class="btn-num" data-reg="3" onclick="appendNum('3')">3</button>
+        <!-- A real minus sign (U+2212), not the ASCII hyphen: it matches the ÷
+             and × keys next to it and sits on the maths axis instead of down at
+             the hyphen line. Only the LABEL changes - the handler still receives
+             the plain '-' operator. -->
+        <button class="btn-op" onclick="handleOp('-')">&#8722;</button>
+        <button class="btn-fn" onclick="toggleFn()">Fn</button>
+
+        <!-- Row 8 -->
+        <button class="btn-num" data-reg="0" onclick="appendNum('0')">0</button>
+        <button class="btn-num" id="key-dot" onclick="appendNum('.')">.</button>
+        <button class="btn-func" id="key-bs" onclick="handleBackspace()">⌫</button>
+        <button class="btn-op" onclick="handleOp('+')">+</button>
+        <button class="btn-func" data-func="neg" onclick="toggleSign()">±</button>
+
+        <!-- Row 9: the Deg/Rad mode key, two spare cells, then ENTER spanning
+             the last two columns - see the spares for why that geometry is
+             load-bearing and must not be half-filled. -->
+        <!-- Deg/Rad: the mode key at the bottom-left corner. Its two words are
+             spans so CSS can light the live one (see .mode-text), and under Fn
+             the whole face becomes the Sci/Eng pair - both faces live in
+             modeButtons, whose NORMAL face must match this markup byte for
+             byte, indentation included. That is why the label sits on one
+             line: an exact comparison beats "close enough after whitespace",
+             and the first repaint then writes exactly what it replaced. -->
+        <button class="btn-deg-rad" data-func="degRad" onclick="toggleAngleMode()"><span class="mode-text deg">Deg</span>/<span class="mode-text rad">Rad</span></button>
+        <!-- Spare cells (both of them). A full-screen toggle could live in one
+             (machinery is intact: toggleFullscreen(), fullscreenchange listeners,
+             html.api-fs safe-area rules, .btn-fs styles); swap a spacer for
+             <button class="btn-fs" id="fsBtn" aria-pressed="false"
+                     onclick="toggleFullscreen()" title="Toggle full screen">Full</button>
+             and syncFsButton() picks it up by id. Keep the other one, or anything else
+             that fills a cell: with auto-placement ENTER spans two columns and only
+             lands in the bottom-right corner when exactly three cells precede it in
+             this row - an unfilled gap drags it out of the corner. -->
+        <button class="btn-spacer"></button>
+        <button class="btn-spacer"></button>
+        <button class="btn-enter" onclick="handleEnter()">ENTER</button>
+      </div><!-- /.keys-num -->
+    </div>
+</div>
+
+<!-- decimal.js: the calculator's math engine (vendored, MIT; see README).
+     Plain script tag - no modules, no build step - so file://, offline
+     launches and the service-worker shell all keep working. -->
+
+<!-- docs.js: the Help / About / Welcome copy, as plain text in one string.
+     A classic script tag, not fetch(), so it also loads when this file is opened
+     straight from disk - see the header of that file for why, and tools/ for the
+     test that keeps it rendering. Must stay ahead of the app script below, which
+     reads RPN_DOCS as it starts up. -->
+<script src="docs.js"></script>
+
+<!-- decimal.min.js then engine.js then app.js, in that order: the engine needs a
+     Decimal constructor at load time (it derives pi, e and the constant library from
+     it), and app.js reads the RPN.Engine namespace the moment it runs. Plain script
+     tags, not modules - file:// cannot load anything else. -->
+<script src="decimal.min.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+
+</body>
+</html>
