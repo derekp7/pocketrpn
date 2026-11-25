@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <!-- Pinch is disabled browser-wide (the app owns its own layout). Our own
+         pinch handler on the LCD adjusts font/line-count instead. touch-action:
+         none on .screen-container and .keypad reinforces this per-surface so a
+         stray two-finger gesture never reaches the browser zoom. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#2b2b2b">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+
+    <!-- Installable web app: this file + manifest.webmanifest + sw.js + icons/.
+         Must be served over https (or http://localhost) - a manifest and service
+         worker are ignored on file:// . All display modes feed isImmersive(). -->
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="mobile-web-app-capable" content="yes">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+    <title>PocketRPN - RPN Scientific Calculator</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- Window Controls Overlay title bar - desktop PWA only (html.wco).
+     display_override starts with "window-controls-overlay": where the browser
+     supports it, the installed window has NO frame of its own - the page owns
+     every pixel and Chrome's native minimise/maximise/close buttons float over
+     the top-right corner. This strip is the window's furniture: a drag region
+     (grab it to move the window, double-click to maximise) carrying the word-
+     mark, sized and positioned from the titlebar-area env() variables so it
+     never reaches under the caption buttons. Hidden whenever the overlay is
+     not ACTIVE - expanded header, browser tab, phone - so there is never a
+     second title bar: wcoActive() (media query OR windowControlsOverlay.visible,
+     re-checked on geometrychange) drives the .wco class in syncFsButton(). -->
+<div id="wco-titlebar" aria-hidden="true"><span class="wco-label">PocketRPN</span></div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<!-- The device column: the pop-out CTAs and the card are ONE unit, so the
+     buttons stay glued above the card at every window height and the pair
+     centres as a block. The popped-out placeholder note lives here too, in
+     the card's place while the device is away. Hidden unless the API exists
+     (html.can-pip); swapped for a Close button while a pop-out is open
+     (html.pip-open) - see THE LANDING PAGE in styles.css. -->
+<div class="device-col">
+<span class="landing-cta" id="popout-cta">
+    <button onclick="popOut('portrait')">Pop out<br>portrait</button>
+    <button onclick="popOut('landscape')">Pop out<br>landscape</button>
+    <button class="pip-close" onclick="closePopout()">Close pop-out</button>
+</span>
+
+<div class="calculator">
+    <div class="screen-container">
+        <!-- Annunciator strip: hardware-style lamps in the top of the LCD.
+             Indicators only - no tap-to-toggle: half of every lamp pair is
+             invisible when unlit, so half the taps would hit nothing, and
+             --ann-h makes the target far too small for a thumb.
+             ONE STRIP PER BED: the scientific lamps and the programmer lamps
+             never share it - each bed shows only its own group, so neither
+             pays for the other's dark slots. Within a group the pair lamps
+             (DEG|RAD, SCI|ENG) run together at zero gap: only one of each
+             pair is ever lit, so the dead space between them buys nothing,
+             and each word keeps its own position for muscle memory.
+             The common lamps (view, ERR, CPY, FULL) anchor to the RIGHT edge,
+             so they sit at the same pixels in both beds and survive any
+             width change. ERR flashes on any refusal. Heights come from
+             --ann-h, subtracted from the stack window so the panel never
+             grows - the strip takes its pixels FROM the stack rows, exactly
+             like a real display's bezel printing. -->
+        <div class="annunciators" aria-hidden="true">
+            <!-- Scientific bed: angle, notation, entry mode. -->
+            <div class="ann-group" id="ann-sci-group">
+                <span class="ann-pair">
+                    <span class="lamp" id="ann-deg">DEG</span>
+                    <span class="lamp" id="ann-rad">RAD</span>
+                </span>
+                <span class="ann-pair">
+                    <span class="lamp" id="ann-sci">SCI</span>
+                    <span class="lamp" id="ann-eng">ENG</span>
+                </span>
+                <!-- Entry-mode lamp: ONE shared slot, its text naming the
+                     mode (ALG or CMD), lit only while that mode is live and
+                     dark in RPN. Scientific only: the programmer bed has no
+                     path into either mode, and entering it cancels them. -->
+                <span class="lamp" id="ann-entry">ALG</span>
+            </div>
+            <!-- Programmer bed: word width, bit cursor, overflow. The two
+                 variable-text lamps reserve their widest word ('64', 'B63')
+                 so their positions never shift as the rings turn. -->
+            <div class="ann-group" id="ann-prog-group">
+                <span class="lamp" id="ann-bits"></span>
+                <!-- The bit grid's cursor readout: while a cell is selected
+                     the lamp names it (B0-B63, B0 = the LSB), so the walk can
+                     be driven by ear and eye together without watching an
+                     11px cell. Dark whenever the grid is parked or not live. -->
+                <span class="lamp" id="ann-bit"></span>
+                <!-- Overflow: OVF in the glass's accent orange. A wrap is a
+                     status, not a refusal - red belongs to ERR alone, so the
+                     two never read alike at a glance. -->
+                <span class="lamp wrap" id="ann-ovf">OVF</span>
+            </div>
+            <!-- Common lamps: right-anchored, identical in both beds. The
+                 view lamp's text names the live mode (DEC/MIX/FRA in the
+                 scientific bed, the base in the programmer's) and is never
+                 dark. CPY and FULL are independent: a shallow stack copy
+                 lights CPY alone, a position-number copy lights both. -->
+            <div class="ann-common">
+                <span class="lamp mode on" id="ann-view">DEC</span>
+                <span class="lamp err" id="ann-err">ERR</span>
+                <span class="lamp cpy" id="ann-cpy">CPY</span>
+                <span class="lamp full" id="ann-full">FULL</span>
+            </div>
+        </div>
+        <!-- Stack History -->
+        <div id="stack" class="stack-display"></div>
+        <!-- Welcome card: the first-run slip, engraved on the glass rather
+             than floated over it. A sibling of #stack (never inside it - the
+             stack's innerHTML belongs to updateDisplay) positioned exactly
+             over the stack window. Inert (pointer-events:none) except for the
+             install strip: any key clears the card while doing its own job,
+             and it fades on a timer otherwise. The strip is a live tab-side
+             button, re-painted by syncInstallCta() (app.js) - hidden once the
+             app is installed or dismissed, and pointer-events:auto here so a
+             tap reaches the button rather than the machine underneath. See
+             #welcome-card in the stylesheet and showWelcomeCard() in the
+             script for the armed/showing state rules. -->
+        <div id="welcome-card" role="status" hidden>
+            <div class="wc-title">PocketRPN</div>
+            <div class="wc-body">Press Menu for help.</div>
+            <div class="wc-cta" id="welcome-cta"></div>
+        </div>
+        <!-- LCD notice: the machine's own one-line voice - Sto/Rcl echoes,
+             menu confirmations, self-test results - painted on the glass just
+             under the annunciator strip. See showLcdNotice() in app.js. -->
+        <div id="lcd-notice" role="status" aria-live="polite" hidden></div>
+        <!-- Current Input. The outer div is the fixed-height LCD strip; inside,
+             #entry-view is a horizontal window (JS scrolls it so
+             the cursor is never off-screen, and it can be dragged), #entry-text
+             is the whole number, and the two .ovf chips are drawn over an edge
+             only when text actually continues that way. -->
+        <div id="input-line" class="input-line">
+            <!-- Copy rail (see .copy-rail): the entry line's half of the
+                 left-hand column, under the stack's level labels; does the
+                 same job - copy the FULL stored value. A button (keyboard/
+                 screen-reader reachable) with its own pointer handler, so it
+                 never enters the pan/tap state machine. Press it (or Ctrl-C)
+                 to copy. -->
+            <button type="button" id="entry-copy" class="copy-rail"
+                    aria-label="Copy the whole number in the edit line">&gt;&gt;</button>
+            <div id="entry-view" class="entry-view"><span id="entry-text"></span></div>
+            <span id="ovf-left" class="ovf ovf-left">&#8230;</span>
+            <span id="ovf-right" class="ovf ovf-right">&#8230;</span>
+        </div>
+        <!-- Menu surface: hidden until menu mode; content rebuilt by JS. -->
+        <div id="menu" class="menu-display"></div>
+    </div>
+    <div class="keypad">
+      <!-- Two key groups: the scientific/stack block (rows 1-4) and the number
+           pad (rows 5-9). In every layout except the wide one they are
+           display:contents, so the whole bed flows into the single 5-column
+           grid; the wide (landscape) rules give each group a box of its own.
+
+           The keys themselves are NOT here: the bed is data in keypad.js
+           (RPN_KEYPAD), instantiated into these containers by buildKeypad()
+           in app.js before anything reads a button. See the header of
+           keypad.js for the shape of an entry. -->
+      <div class="keys keys-fn" id="keys-fn"></div>
+      <div class="keys keys-num" id="keys-num"></div>
+    </div>
+</div>
+
+<!-- Stands in for the device while it is popped out (see popOut() in app.js):
+     the calculator node itself has moved to the pop-out window, so without this
+     the tab would just have a hole where it was. Shown by html.popped-out. -->
+<p id="popped-note" hidden>PocketRPN is open in its own window &mdash; close that
+window and it comes straight back here, display and all.</p>
+</div><!-- /.device-col -->
+
+<!-- The landing page beside/under the framed desktop card - html.desktop
+     only (see THE LANDING PAGE in styles.css). Chrome is static HTML;
+     the prose (#landing-copy) is injected from the Menu's own @about
+     chapter by buildLanding() in app.js. The Install CTA sits under the
+     title, above the prose; the pop-out CTAs live above the card itself
+     (before .calculator in the DOM, grid-placed over its column). -->
+<aside id="landing" aria-label="About PocketRPN">
+    <header id="hero">
+        <img src="icons/icon-192.png" alt="PocketRPN icon" width="54" height="54">
+        <div>
+            <h1>PocketRPN</h1>
+            <p class="hero-tag">A stack-based scientific calculator for touchscreens &mdash; and everything else.</p>
+        </div>
+    </header>
+    <p class="landing-cta" id="install-cta">
+        <button onclick="installApp()">Install PocketRPN</button>
+        <span>Runs offline once installed.</span>
+    </p>
+    <div id="landing-copy"></div>
+</aside>
+
+<!-- docs.js: the Help / About / Welcome copy, as plain text in one string.
+     A classic script tag so it loads from file:// too. Must stay ahead of the
+     app script below, which reads RPN_DOCS as it starts up. -->
+<script src="docs.js"></script>
+
+<!-- decimal.min.js, engine.js, keypad.js, app.js - in that order: the engine
+     needs a Decimal constructor at load time; keypad.js is pure spec data that
+     app.js instantiates into #keys-fn / #keys-num; app.js reads RPN.Engine and
+     RPN_KEYPAD the moment it runs. Plain script tags, not modules - file://
+     cannot load anything else. -->
+<script src="decimal.min.js"></script>
+<script src="engine.js"></script>
+<script src="keypad.js"></script>
+<!-- md.js: the documentation renderer (the markdown subset, the docs.js parser,
+     and escHtml). Reads the RPN_DOCS string docs.js installed above and publishes
+     RPN.MD, which app.js aliases the moment it runs - so it sits between docs.js
+     and app.js. Plain script tag, same file:// rule as the rest. -->
+<script src="md.js"></script>
+<script src="app.js"></script>
+<!-- selftest.js: the built-in self-test vectors and runner (Menu ›
+     Self-test). Loaded after app.js because it only calls the window.__selftest
+     bridge at run time; the menu shells degrade to "suite unavailable" if it
+     never loads, so its position is not load-bearing. -->
+<script src="selftest.js"></script>
+<!-- selftest-vectors.js: GENERATED (tools/selftest-gen.py) - the full vector
+     set the runner concatenates onto its hand-written samples. Absent or
+     damaged, the suite degrades to the samples rather than breaking. -->
+<script src="selftest-vectors.js"></script>
+<!-- selftest-cycle.js: GENERATED (tools/selftest-cycle-gen.py) - the ALG/CMD
+     full-cycle torture set, one shared-machine chain through both line
+     modes. Same case shape as the vectors above; see its header. -->
+<script src="selftest-cycle.js"></script>
+
+<!-- Self-heal for a stale service-worker cache: if a new page ever arrives
+     over cached old scripts (empty bed), one cache-busting reload forces a
+     network fetch of the real bundle. The ?fresh= guard keeps it to a single
+     try; with keys built (or on file://, where no worker exists) the first
+     line returns. -->
+<script>
+(function () {
+    var bed = document.getElementById('keys-fn');
+    if (bed && bed.firstChild) return;              // keys built - all is well
+    if (/[?&]fresh=/.test(location.search)) return; // already tried once
+    location.replace(location.pathname + '?fresh=' + Date.now() + location.hash);
+})();
+</script>
+
+</body>
+</html>
