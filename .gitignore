@@ -1,0 +1,16 @@
+# Editor swap / backup files (vim, emacs, etc.) - never part of the source.
+*.swp
+*.swo
+*.swn
+*~
+.#*
+\#*\#
+*.bak
+*.tmp
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Node (if any tooling ever runs here)
+node_modules/
